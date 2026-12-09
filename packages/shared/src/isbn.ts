@@ -133,7 +133,7 @@ export const normalizeIsbn = toIsbn13;
 
 /**
  * 展示用分组（3-4-5-1）。这不是 ISBN 注册组/出版者分组的语义切分，
- * 正确切分需要 ISBN 范围数据；演示只做可读性分隔。
+ * 正确切分需要 ISBN 范围数据；当前版本只做可读性分隔。
  */
 export function formatIsbn13(isbn13: string): string {
   if (!/^\d{13}$/.test(isbn13)) {

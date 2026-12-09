@@ -11,7 +11,7 @@
     "build": "pnpm build:web && cargo build --release -p elib-server && cargo build --release -p elib-mcp",
     "build:mcp": "cargo build --release -p elib-mcp",
     "build:web": "pnpm --filter @elib/mobile-web build && pnpm --filter @elib/admin-web build",
-    "demo": "pnpm build:web && cargo run -p elib-server -- serve --config config.toml",
+    "start": "pnpm build:web && cargo run -p elib-server -- serve --config config.toml",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test && cargo test --workspace",
     "check": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm -r --if-present test",

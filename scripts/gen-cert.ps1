@@ -1,21 +1,21 @@
 #Requires -Version 7.0
 <#
 .SYNOPSIS
-    生成本地演示用 CA 与服务器证书（Windows / PowerShell 版，等价于 scripts/gen-cert.sh）。
+    生成本地 CA 与服务器证书（Windows / PowerShell 版，等价于 scripts/gen-cert.sh）。
 
 .DESCRIPTION
     逻辑与 scripts/gen-cert.sh 一致：
-      1. 首次运行生成自签 CA（certs/demo-ca.crt + certs/demo-ca.key，10 年），之后复用；
+      1. 首次运行生成自签 CA（certs/elib-ca.crt + certs/elib-ca.key，10 年），之后复用；
       2. 每次运行都用当前局域网 IPv4 重新签发服务器证书
-         （certs/demo-cert.pem + certs/demo-key.pem，825 天），
+         （certs/elib-cert.pem + certs/elib-key.pem，825 天），
          SAN 包含 localhost、127.0.0.1、<主机名>.local、当前局域网 IPv4；
       3. 私钥只允许当前用户读取（等效 chmod 600），证书可读（644）；
       4. 用刚生成的 CA 校验服务器证书（等效 openssl verify）；
-      5. 生成 iOS 一键安装描述文件 certs/demo-ca.mobileconfig（CA 证书 DER + Base64）。
+      5. 生成 iOS 一键安装描述文件 certs/elib-ca.mobileconfig（CA 证书 DER + Base64）。
 
     与 .sh 的区别：.sh 依赖 openssl 命令行；本脚本只用 .NET 自带的加密库（RSA + X509），
     Windows 默认环境无需安装 OpenSSL。产出的证书文件名、格式、SAN/EKU/有效期与 .sh 一致，
-    config.toml 与 elib-server 无需改动（.sh 的 demo.csr / demo-ca.srl 只是 openssl 中间文件，
+    config.toml 与 elib-server 无需改动（.sh 的 elib.csr / elib-ca.srl 只是 openssl 中间文件，
     进程内签发不需要，故不生成）。
 
 .PARAMETER LanIp
@@ -241,7 +241,7 @@ function Set-PrivateKeyAcl {
 }
 
 function Assert-CertificateChain {
-    # 等效 `openssl verify -CAfile certs/demo-ca.crt certs/demo-cert.pem`。
+    # 等效 `openssl verify -CAfile certs/elib-ca.crt certs/elib-cert.pem`。
     # 只信任本次产出的 CA，且禁止联网下载中间证书（离线可用、不产生外部请求）。
     param(
         [System.Security.Cryptography.X509Certificates.X509Certificate2]$Leaf,
@@ -270,12 +270,12 @@ if (-not (Test-Path -LiteralPath $certDir)) {
     [void](New-Item -ItemType Directory -Path $certDir -Force)
 }
 
-$caKeyPath = Join-Path $certDir 'demo-ca.key'
-$caCrtPath = Join-Path $certDir 'demo-ca.crt'
-$keyPath = Join-Path $certDir 'demo-key.pem'
-$crtPath = Join-Path $certDir 'demo-cert.pem'
+$caKeyPath = Join-Path $certDir 'elib-ca.key'
+$caCrtPath = Join-Path $certDir 'elib-ca.crt'
+$keyPath = Join-Path $certDir 'elib-key.pem'
+$crtPath = Join-Path $certDir 'elib-cert.pem'
 $sanConfigPath = Join-Path $certDir 'san.cnf'
-$mobileConfigPath = Join-Path $certDir 'demo-ca.mobileconfig'
+$mobileConfigPath = Join-Path $certDir 'elib-ca.mobileconfig'
 
 $hostName = $env:COMPUTERNAME
 if ([string]::IsNullOrWhiteSpace($hostName)) {
@@ -362,7 +362,7 @@ if (-not (Test-Path -LiteralPath $caKeyPath) -or -not (Test-Path -LiteralPath $c
     $caRsa = [System.Security.Cryptography.RSA]::Create(2048)
     try {
         $caRequest = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
-            'CN=Einsteinium Library Demo CA',
+            'CN=Einsteinium Library CA',
             $caRsa,
             [System.Security.Cryptography.HashAlgorithmName]::SHA256,
             [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
@@ -410,7 +410,7 @@ $caPublicCertificate = [System.Security.Cryptography.X509Certificates.X509Certif
 $leafRsa = [System.Security.Cryptography.RSA]::Create(2048)
 try {
     $leafRequest = [System.Security.Cryptography.X509Certificates.CertificateRequest]::new(
-        'CN=einsteinium-library-demo',
+        'CN=einsteinium-library',
         $leafRsa,
         [System.Security.Cryptography.HashAlgorithmName]::SHA256,
         [System.Security.Cryptography.RSASignaturePadding]::Pkcs1
@@ -450,7 +450,7 @@ try {
     $leafRsa.Dispose()
 }
 
-# .sh 里的 demo.csr / demo-ca.srl 只是 openssl 的中间产物，用完即删；
+# .sh 里的 elib.csr / elib-ca.srl 只是 openssl 的中间产物，用完即删；
 # 本脚本在进程内直接签发，不需要这两个文件，因此不生成。
 
 # ---------------------------------------------------------------------------
@@ -490,15 +490,15 @@ $mobileConfig = @"
   <array>
     <dict>
       <key>PayloadCertificateFileName</key>
-      <string>einsteinium-demo-ca.crt</string>
+      <string>einsteinium-library-ca.crt</string>
       <key>PayloadContent</key>
       <data>$caDerBase64</data>
       <key>PayloadDescription</key>
-      <string>Einsteinium Library 本地演示证书</string>
+      <string>Einsteinium Library 本地 CA 证书</string>
       <key>PayloadDisplayName</key>
-      <string>Einsteinium Demo CA</string>
+      <string>Einsteinium Library CA</string>
       <key>PayloadIdentifier</key>
-      <string>local.einsteinium.demo.ca.$payloadUuid</string>
+      <string>local.einsteinium.library.ca.$payloadUuid</string>
       <key>PayloadOrganization</key>
       <string>Einsteinium Library</string>
       <key>PayloadType</key>
@@ -510,9 +510,9 @@ $mobileConfig = @"
     </dict>
   </array>
   <key>PayloadDisplayName</key>
-  <string>Einsteinium Library Demo CA</string>
+  <string>Einsteinium Library CA</string>
   <key>PayloadIdentifier</key>
-  <string>local.einsteinium.demo.profile.$profileUuid</string>
+  <string>local.einsteinium.library.profile.$profileUuid</string>
   <key>PayloadOrganization</key>
   <string>Einsteinium Library</string>
   <key>PayloadRemovalDisallowed</key>

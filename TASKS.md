@@ -13,7 +13,7 @@
 
 ## 当前建议
 
-**Demo 已打通“扫码/录入 + 登录/角色 + 借出/归还”；下一步：真机扫码验证 + 管理员/馆员流程验收，然后补齐 M1（tools / OpenAPI / seed / CI）与审计、副本等 v1 缺口。** M1 仍未完成。
+**当前版本已打通“扫码/录入 + 登录/角色 + 借出/归还”；下一步：真机扫码验证 + 管理员/馆员流程验收，然后补齐 M1（tools / OpenAPI / seed / CI）与审计、副本等 v1 缺口。** M1 仍未完成。
 
 ---
 
@@ -33,7 +33,7 @@
 
 ---
 
-## Demo 纵切片（2026-12-07，先于 M1 完成）
+## 初始功能纵切片（2026-12-07，先于 M1 完成）
 
 **目标**：验证“手机扫 ISBN → 后端取书目 → 展示书名/作者/封面”的可行性，不实现业务。
 
@@ -49,7 +49,7 @@
 | D-08 | 自签 CA + 服务器证书 + `/setup` 安装指引 | HTTPS 用 CA 校验通过；手机可下载 CA | M | DONE |
 | D-09 | 自动化验证（Rust/TS/浏览器） | 28 个 Rust 测试、9 个 TS 测试、`pnpm typecheck`、Playwright 浏览器链路均通过 | M | DONE |
 | D-10 | **真机摄像头实测**（iOS/Android 各一次） | 手机 HTTPS 打开 `/m/`，实时扫码出书目 | S | TODO |
-| D-11 | 正式书目源决策（豆瓣是否可用/付费源/表格） | 形成 ADR，替换或确认 Demo Provider | S | TODO |
+| D-11 | 正式书目源决策（豆瓣是否可用/付费源/表格） | 形成 ADR，替换或确认 当前 Provider | S | TODO |
 | D-12 | 根目录 `config.toml` + 代理客户端拆分 | Google/OpenLibrary 走 `proxy_url`；豆瓣直连；健康检查可见 `proxy_configured` | M | DONE |
 | D-13 | `books` 表 + 扫码录入 API + 手机自动/手工确认 + 管理端列表 | 扫码自动 201、重复 200、不覆盖；管理端可见 | L | DONE |
 | D-14 | Argon2id + 会话 + CSRF + admin/librarian 角色 + 用户管理 API/UI | 管理员创建/编辑/重置密码/删除馆员；馆员登录；越权 403 | L | DONE |
@@ -70,7 +70,7 @@
 | D-29 | MCP + Harness SKILL | 6 个书目工具；无账号/借还/保留；`SKILL.md`/示例配置 | L | DONE |
 | D-30 | Google Books API key 支持与 429 诊断 | 支持 config/env key；记录 429 quota=0 根因 | S | DONE |
 
-**Demo 出口**：真机扫码成功一次；录入一条书目；书目源方案确认；之后回到 M1 收尾。
+**初始切片出口**：真机扫码成功一次；录入一条书目；书目源方案确认；之后回到 M1 收尾。
 
 ---
 
@@ -90,7 +90,7 @@
 | M1-08 | `openapi-typescript` 生成 api-client + CI 漂移检查 | `pnpm gen:api` 可重复；生成文件提交；CI 无 diff | M1-07 | M | TODO |
 | M1-09 | `elib-tools seed` 生成 5 万书目/馆藏/借阅人 | 一条命令生成；耗时可接受；数据分布可配置 | M1-05 | M | TODO |
 | M1-10 | CI：fmt、clippy、test、lint、typecheck、build | GitHub Actions 在 Ubuntu + macOS 通过 | M1-01..M1-08 | M | TODO |
-| M1-11 | README 快速开始、`.gitignore` 补全、`config/example.toml` | 新机器按 README 可在 10 分钟内跑起来 | M1-03 | S | DOING（README 已有 Demo 步骤） |
+| M1-11 | README 快速开始、`.gitignore` 补全、`config/example.toml` | 新机器按 README 可在 10 分钟内跑起来 | M1-03 | S | DOING（README 已有 当前启动步骤） |
 
 **M1 出口**：`pnpm dev` 打开管理端显示占位页；`curl /healthz` 返回 200；`pnpm check` 全绿；CI 通过。
 

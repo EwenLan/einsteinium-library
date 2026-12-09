@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# 生成本地演示用 CA 与服务器证书。
-# 手机首次使用需安装并信任 certs/demo-ca.crt。
+# 生成本地 CA 与服务器证书。
+# 手机首次使用需安装并信任 certs/elib-ca.crt。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -13,13 +13,13 @@ if [[ -z "$LAN_IP" ]]; then
 fi
 HOST_NAME="$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
 
-CA_KEY="$CERT_DIR/demo-ca.key"
-CA_CRT="$CERT_DIR/demo-ca.crt"
-KEY="$CERT_DIR/demo-key.pem"
-CSR="$CERT_DIR/demo.csr"
-CRT="$CERT_DIR/demo-cert.pem"
+CA_KEY="$CERT_DIR/elib-ca.key"
+CA_CRT="$CERT_DIR/elib-ca.crt"
+KEY="$CERT_DIR/elib-key.pem"
+CSR="$CERT_DIR/elib.csr"
+CRT="$CERT_DIR/elib-cert.pem"
 EXT="$CERT_DIR/san.cnf"
-MOBILE_CONFIG="$CERT_DIR/demo-ca.mobileconfig"
+MOBILE_CONFIG="$CERT_DIR/elib-ca.mobileconfig"
 
 cat >"$EXT" <<EOF
 basicConstraints = CA:FALSE
@@ -40,7 +40,7 @@ fi
 if [[ ! -f "$CA_KEY" || ! -f "$CA_CRT" ]]; then
   openssl req -x509 -newkey rsa:2048 -nodes \
     -keyout "$CA_KEY" -out "$CA_CRT" -days 3650 \
-    -subj "/CN=Einsteinium Library Demo CA" \
+    -subj "/CN=Einsteinium Library CA" \
     -addext "basicConstraints=critical,CA:TRUE" \
     -addext "keyUsage=critical,keyCertSign,cRLSign" >/dev/null 2>&1
   echo "已生成新的本地 CA（手机需安装并信任一次）。"
@@ -50,12 +50,12 @@ fi
 
 openssl req -newkey rsa:2048 -nodes \
   -keyout "$KEY" -out "$CSR" \
-  -subj "/CN=einsteinium-library-demo" >/dev/null 2>&1
+  -subj "/CN=einsteinium-library" >/dev/null 2>&1
 
 openssl x509 -req -in "$CSR" -CA "$CA_CRT" -CAkey "$CA_KEY" -CAcreateserial \
   -out "$CRT" -days 825 -extfile "$EXT" >/dev/null 2>&1
 
-rm -f "$CSR" "$CERT_DIR/demo-ca.srl"
+rm -f "$CSR" "$CERT_DIR/elib-ca.srl"
 
 chmod 600 "$CA_KEY" "$KEY"
 chmod 644 "$CA_CRT" "$CRT"
@@ -75,15 +75,15 @@ cat >"$MOBILE_CONFIG" <<EOF
   <array>
     <dict>
       <key>PayloadCertificateFileName</key>
-      <string>einsteinium-demo-ca.crt</string>
+      <string>einsteinium-library-ca.crt</string>
       <key>PayloadContent</key>
       <data>${CA_DER_B64}</data>
       <key>PayloadDescription</key>
-      <string>Einsteinium Library 本地演示证书</string>
+      <string>Einsteinium Library 本地 CA 证书</string>
       <key>PayloadDisplayName</key>
-      <string>Einsteinium Demo CA</string>
+      <string>Einsteinium Library CA</string>
       <key>PayloadIdentifier</key>
-      <string>local.einsteinium.demo.ca.${PAYLOAD_UUID}</string>
+      <string>local.einsteinium.library.ca.${PAYLOAD_UUID}</string>
       <key>PayloadOrganization</key>
       <string>Einsteinium Library</string>
       <key>PayloadType</key>
@@ -95,9 +95,9 @@ cat >"$MOBILE_CONFIG" <<EOF
     </dict>
   </array>
   <key>PayloadDisplayName</key>
-  <string>Einsteinium Library Demo CA</string>
+  <string>Einsteinium Library CA</string>
   <key>PayloadIdentifier</key>
-  <string>local.einsteinium.demo.profile.${PROFILE_UUID}</string>
+  <string>local.einsteinium.library.profile.${PROFILE_UUID}</string>
   <key>PayloadOrganization</key>
   <string>Einsteinium Library</string>
   <key>PayloadRemovalDisallowed</key>

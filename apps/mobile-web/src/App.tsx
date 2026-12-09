@@ -28,7 +28,7 @@ import BookCard from "./components/BookCard";
 import MobileLogin from "./components/MobileLogin";
 import Scanner from "./components/Scanner";
 
-const DEMO_ISBNS = [
+const SAMPLE_ISBNS = [
   { isbn: "9780132350884", label: "Clean Code" },
   { isbn: "9787115428028", label: "Python 编程" },
   { isbn: "9787544270878", label: "解忧杂货店" },
@@ -569,9 +569,9 @@ export default function App() {
           </Button>
         </form>
 
-        <div className="demo-row">
+        <div className="sample-row">
           <span className="muted">没有实体书？试试：</span>
-          {DEMO_ISBNS.map((item) => (
+          {SAMPLE_ISBNS.map((item) => (
             <button
               key={item.isbn}
               type="button"
@@ -589,7 +589,7 @@ export default function App() {
 
       <footer className="footer">
         <p>
-          演示数据源：豆瓣移动端书目接口，仅用于验证扫码与查询链路，不作为生产依赖。
+          数据源：豆瓣移动端书目接口作为最后回退；生产环境应替换为有授权的书目源。
         </p>
       </footer>
     </div>

@@ -1,7 +1,7 @@
 # AGENTS.md — 工程契约与 Agent 协作指南
 
 > 本仓库可能长期由 AI Agent 迭代开发。本文件是**硬性工程契约**：定义技术栈、分层、命令、测试、安全与文档纪律。
-> 版本：0.9 · 更新：2026-12-10 · 状态：**标签权限 + 馆藏计数 + 扫码采编/编辑 + 借还/保留 + 导出/QR/MCP Demo 可运行，v1 完整业务未实现**
+> 版本：0.9 · 更新：2026-12-10 · 状态：**标签权限 + 馆藏计数 + 扫码采编/编辑 + 借还/保留 + 导出/QR/MCP 可运行，v1 完整业务未实现**
 
 ## 1. 指令优先级
 
@@ -31,12 +31,12 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 
 如果 `HANDOFF.md` 的「当前状态」与本文件冲突，先修正文档再写代码。
 
-## 4. 当前状态（2026-12-09）
+## 4. 当前状态（2026-12-10）
 
-- 已落地**可运行的标签权限馆藏管理 Demo**：Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP stdio server；`pnpm demo` 可启动。
+- 已落地**可运行的标签权限馆藏管理系统**：Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP stdio server；`pnpm start` 可启动。
 - 已实现：Cargo workspace（domain/app/infra/api/server/mcp）、启动目录 `config.toml`、Provider 链、SQLite 迁移、ISBN 校验（含附加码/附加二维码过滤）、书目查询/录入、Argon2id、会话/CSRF、**多权限标签**（admin/librarian/book_manager/reader 可组合，admin 仅账号管理）、账号创建/编辑/重置密码/软删除/标签编辑、馆藏计数、扫码采编、重复 ISBN 确认、增/减馆藏二次确认、下架、借出/归还/保留/释放、书目类型标签与按标签搜索、图书馆员编辑书目元数据、Excel 全量导出、桌面 3 秒实时动态、登录页/顶栏手机端二维码、MCP 书目工具 + Harness SKILL、HTTPS 自签 CA。
 - **尚未实现**：副本/馆藏码/位置（目前用书目计数表达多册）、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、SSE/WebSocket（当前轮询）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
-- 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm demo`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`。其余命令是目标契约，随 M1+ 落地。
+- 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`。其余命令是目标契约，随 M1+ 落地。
 - 严禁在 README、HANDOFF 或提交信息中把未实现功能描述为已可用。
 
 ## 5. v1 产品边界
@@ -93,7 +93,7 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 | --- | --- |
 | 安装全部依赖 | `pnpm install` |
 | 一键开发（后端 + 两个前端） | `pnpm dev` |
-| 仅后端（Demo，默认读启动目录 `config.toml`） | `cargo run -p elib-server -- serve` |
+| 仅后端（默认读启动目录 `config.toml`） | `cargo run -p elib-server -- serve` |
 | 创建管理员 | `cargo run -p elib-server -- admin create --username admin --display-name 管理员` |
 | 重置密码 | `cargo run -p elib-server -- admin reset-password --username admin` |
 | 前端单测 | `pnpm test` |
@@ -138,7 +138,7 @@ elib-tools ──> 任意（仅工具）
 - 迁移只前进：`migrations/YYYYMMDDHHMMSS_*.sql`，已应用的迁移**不得修改**。
 - 变更采用 expand → migrate → contract；新增 `NOT NULL` 列必须先回填，5 万行回填必须分批（每批 ≤ 500）。
 - 软删除：`books` / `items` / `loans` / `borrowers` / `users` 禁止物理删除；用状态字段（`withdrawn`、`inactive`）。`sessions` 与过期 `idempotency_keys` 允许清理。
-- 所有写操作必须与 `audit_logs` 在同一事务提交（由 UnitOfWork 统一做，避免遗漏；Demo 尚未写入审计）。
+- 所有写操作必须与 `audit_logs` 在同一事务提交（由 UnitOfWork 统一做，避免遗漏；当前尚未写入审计）。
 - 馆藏计数不变量：`total_copies = available_copies + borrowed_copies + reserved_copies`，任何操作不得为负；借出/归还/保留/释放由 SQLite 触发器维护，禁止直接改计数绕过。
 - 权限是标签并集：`user_tags` 多行；`admin` 标签只授予账号管理，`librarian` 采编/编辑/导出/查询，`book_manager` 借还/保留/导出/查询，`reader` 只查询。不得用前端隐藏代替服务端校验。
 - 书目类型标签存 `book_tags`，编辑与搜索都必须走规范化/参数绑定。
@@ -310,7 +310,7 @@ SQL：关键字大写，表/列 `snake_case`，索引命名 `idx_<table>_<cols>`
 `HANDOFF.md` 的「待确认问题」是产品决策的唯一入口。未确认前采用 `DECISION.md` 中的默认值，不得自行扩大范围。特别是：
 
 - 50,000 条 ISBN 的全量在线补全在免费 API 配额下不可行，方案需用户确认；
-- 豆瓣移动端接口只用于 Demo，能否作为正式源需用户确认（ADR-026）；
+- 豆瓣移动端接口仅作为当前回退源，能否作为正式源需用户确认（ADR-026）；
 - Google Books 当前通过共享代理返回 429，需确认是否提供 API key/独立配额；
 - 标签纸实际规格需按耗材校准；
 - 借阅默认参数（借期、上限、续借次数）需业务确认。

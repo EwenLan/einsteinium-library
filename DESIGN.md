@@ -1,7 +1,7 @@
 # DESIGN.md — 系统结构与算法设计
 
-> 版本：0.7 · 2026-12-09 · 对应 `AGENTS.md` v0.8
-> 本文描述**目标架构**；扫码、书目录入、多权限标签与多册计数借还已实现（见 `TASKS.md` 的 Demo 纵切片），v1 完整业务尚未实现。
+> 版本：0.7 · 2026-12-10 · 对应 `AGENTS.md` v0.9
+> 本文描述**目标架构**；扫码、书目录入、多权限标签与多册计数借还已实现（见 `TASKS.md` 的初始功能纵切片），v1 完整业务尚未实现。
 
 ## 1. 目标与非目标
 
@@ -500,7 +500,7 @@ CREATE INDEX idx_idempotency_expires ON idempotency_keys(expires_at);
 
 50k 规模下主要查询都有索引覆盖：馆藏码/ISBN 精确查、位置+状态、借阅人+状态、到期时间、审计时间。`search_text` 的 `%kw%` 查询不做索引，50k 行全扫描在本机约 20–50 ms，满足预算；若基准超 100 ms，再引入 FTS5（见 9.3）。
 
-### 6.3 Demo 已落地的书目表
+### 6.3 当前已落地的书目表
 
 `migrations/0002_books.sql` 先落了书目子集，用于“扫码录入”：
 
@@ -525,7 +525,7 @@ CREATE TABLE books (
 
 尚未包含 `items`（副本）、位置、状态、`search_text`、`version`；M3 按 §6.1 扩展，不修改已应用迁移，只追加新迁移。
 
-### 6.4 Demo 已落地的认证、馆藏与借阅表
+### 6.4 当前已落地的认证、馆藏与借阅表
 
 - `users`：`id`、`username`（NOCASE 唯一）、`display_name`、`password_hash`（Argon2id PHC）、`role`（保留为主标签/兼容列）、`status`（active/disabled）、时间戳、`last_login_at`。
 - `user_tags`：`user_id` + `tag`（admin/librarian/book_manager/reader），一个账号可多行，权限取并集；初始化迁移从 `users.role` 回填。
@@ -535,7 +535,7 @@ CREATE TABLE books (
 - `loans`：`id`、`book_id`、`borrower_name`、`borrowed_at`、`due_at`（30 天）、`returned_at`、`status`、`operator_id`、`return_operator_id`。同一书目可有**多条 active 借阅**（对应多册）。
 - `reservations`：`id`、`book_id`、`holder_name`、`reserved_at`、`released_at`、`status`（active/released）、操作者、时间戳；同一书目可有多条 active 保留。
 - 触发器维护计数：借出/归还、保留/释放自动调整 `books` 的四个计数，并在计数为负或总和不符时 `ABORT`；并发下不会出现负可借数。
-- `audit_logs`：表已建，但 Demo 尚未写入事件（v1 目标）。
+- `audit_logs`：表已建，但尚未写入事件（v1 目标）。
 
 与目标 schema 的差异：没有 `items` 副本/馆藏码/位置；借阅和保留直接指向 `books`，以计数表达多册；借阅人/保留人暂存文本姓名，尚未建 `borrowers` 表；没有 `must_change_password`。
 
@@ -565,11 +565,11 @@ CREATE TABLE books (
 
 1. `elib-server serve` 读取启动目录 `config.toml`，创建数据目录、打开 SQLite（WAL、foreign_keys、busy_timeout）。
 2. 执行所有待应用的迁移。
-3. 首次使用运行 `elib-server admin create --username admin --display-name 管理员`（交互输入密码），或 `reset-password` 重置已有账号。Demo 不在启动时强制检查管理员是否存在。
+3. 首次使用运行 `elib-server admin create --username admin --display-name 管理员`（交互输入密码），或 `reset-password` 重置已有账号。当前版本不在启动时强制检查管理员是否存在。
 4. 启动 HTTP/HTTPS 监听；打印管理端地址、手机端地址、局域网 IP。
 5. 启动后台任务循环（导入/补全/备份，尚未实现）。
 
-> Demo 的密码策略：Argon2id + 随机盐，12–128 字符，禁止与用户名/显示名称相同、禁止常见口令；管理员创建的账号也不在首次登录强制改密（v1 目标）。
+> 当前版本的密码策略：Argon2id + 随机盐，12–128 字符，禁止与用户名/显示名称相同、禁止常见口令；管理员创建的账号也不在首次登录强制改密（v1 目标）。
 
 ### 8.2 登录
 
@@ -590,7 +590,7 @@ sequenceDiagram
 ```
 
 - 会话有效期 12 小时；`last_seen_at` 最多每 5 分钟更新一次；过期后需重新登录。
-- Cookie：`HttpOnly; SameSite=Lax; Path=/`；配置 `cookie_secure=true` 时加 `Secure`。Demo 同时提供 HTTP 管理端，默认 `false`。
+- Cookie：`HttpOnly; SameSite=Lax; Path=/`；配置 `cookie_secure=true` 时加 `Secure`。当前版本同时提供 HTTP 管理端，默认 `false`。
 - 前端把 `csrf_token` 保存在内存；登录后的所有非 GET 请求带 `X-CSRF-Token`（登录请求豁免）。
 - Origin 校验按主机名比较，容忍手机 `.local`/IP/大小写/代理改写；真正的防重放依赖 CSRF token。
 - 修改/重置密码会删除该用户全部会话（含当前会话），必须重新登录。
@@ -659,7 +659,7 @@ sequenceDiagram
 
 ### 8.5 借出（含批量）
 
-> **Demo 已实现多册计数借阅**：`POST /loans {book_id, borrower_name}`，借期 30 天；同一书目可有 `available_copies` 条 active 借阅，借出/归还由触发器增减计数。尚未使用 `borrowers`/`items`，也没有批量/续借；下面的批量流程是 v1 目标。
+> **当前已实现多册计数借阅**：`POST /loans {book_id, borrower_name}`，借期 30 天；同一书目可有 `available_copies` 条 active 借阅，借出/归还由触发器增减计数。尚未使用 `borrowers`/`items`，也没有批量/续借；下面的批量流程是 v1 目标。
 
 
 
@@ -858,7 +858,7 @@ status = 'active' AND due_at < now
 ### 9.7 书目补全队列
 
 - 端口：`trait MetadataProvider { async fn lookup(&self, isbn) -> Result<Option<BookMetadata>, ProviderError>; }`
-- 顺序：Demo 为豆瓣 → Google Books → Open Library；任一命中即停。Provider 可配置/禁用。豆瓣源只用于可行性验证，见 ADR-026。
+- 顺序：Google Books → Open Library → 豆瓣作为最后回退；任一命中即停。Provider 可配置/禁用。豆瓣源只用于可行性验证，见 ADR-026。
 - 缓存：`metadata_cache` 正缓存 30 天，未命中缓存 7 天，错误缓存 1 小时（避免打爆外部源）。
 - Job：只处理 `metadata_status='pending'` 且有 ISBN 的书目，按 `created_at` 升序；并发 2，令牌桶 1 req/s（可配置）。
 - 429/5xx：指数退避（1s、4s、16s，最多 3 次）；仍失败则跳过并记录，`attempts` 超限后置 `failed`，不阻塞后续。
@@ -965,8 +965,8 @@ y = margin_top + row * (label_h + gap_y)
 | POST | `/books/from-isbn` | librarian+ | 扫码/手输 ISBN 录入书目；`add_copy:true` 时重复 ISBN 增 1 册 |
 | GET | `/books/{id}` | 登录 | 详情 + 副本聚合 |
 | PATCH | `/books/{id}` | librarian | 编辑题名/简介/作者/出版信息/类型标签 |
-| POST | `/books/{id}/copies` | librarian+ | Demo：增加 1 册馆藏；已下架则恢复 1 册 |
-| DELETE | `/books/{id}/copies` | librarian+ | Demo：减少 1 册可借馆藏；有借出/保留或只剩 1 册时 409 |
+| POST | `/books/{id}/copies` | librarian+ | 当前版本：增加 1 册馆藏；已下架则恢复 1 册 |
+| DELETE | `/books/{id}/copies` | librarian+ | 当前版本：减少 1 册可借馆藏；有借出/保留或只剩 1 册时 409 |
 | DELETE | `/books/{id}` | librarian | 下架书目（软删除；有在借/保留时 409） |
 | GET | `/tags` | 有查询标签 | 返回馆藏中已有的类型标签 |
 | GET | `/books/export.xlsx` | librarian 或 book_manager | 导出全部 active 书目 Excel |
@@ -981,16 +981,16 @@ y = margin_top + row * (label_h + gap_y)
 | POST | `/items/{id}/mark-repair` | librarian+ | 送修（available → repair，需无 active 借阅） |
 | POST | `/items/{id}/mark-found` | librarian+ | 找回/修复完成（lost/repair → available，需无 active 借阅） |
 | POST | `/scan/resolve` | 登录 | 扫码解析（item/isbn/unknown） |
-| POST | `/loans` | book_manager+ | Demo：`{book_id, borrower_name}`，按可借计数借出 |
+| POST | `/loans` | book_manager+ | 当前版本：`{book_id, borrower_name}`，按可借计数借出 |
 | POST | `/loans/batch` | librarian+ | 批量借出（原子） |
-| GET | `/loans` | book_manager+ | Demo：当前在借列表 |
+| GET | `/loans` | book_manager+ | 当前版本：当前在借列表 |
 | GET | `/loans/{id}` | 登录 | 详情 |
 | POST | `/loans/{id}/return` | book_manager+ | 归还并恢复可借计数 |
 | GET | `/reservations` | book_manager+ | 当前保留列表 |
 | POST | `/reservations` | book_manager+ | 保留 1 册 `{book_id, holder_name}` |
 | POST | `/reservations/{id}/release` | book_manager+ | 释放保留并恢复可借计数 |
 | POST | `/loans/{id}/renew` | librarian+ | 续借 |
-| GET | `/metadata/isbn/{isbn}` | 匿名 | 查询/缓存书目（Demo 公开，供扫码预览） |
+| GET | `/metadata/isbn/{isbn}` | 匿名 | 查询/缓存书目（当前版本公开，供扫码预览） |
 | GET | `/imports` | librarian+ | 批次列表 |
 | POST | `/imports` | librarian+ | 上传 + 预览 |
 | GET | `/imports/{id}` | librarian+ | 批次详情 |
@@ -1183,17 +1183,18 @@ features/scanner/
 
 ### 12.2 证书生成与信任
 
-`scripts/gen-cert.sh`（Demo 已实现；Windows 用等价的 `scripts/gen-cert.ps1`）：
+`scripts/gen-cert.sh`（当前已实现；Windows 用等价的 `scripts/gen-cert.ps1`）：
 
-- 首次运行生成一个本地 CA（`certs/demo-ca.crt` + 私钥），之后复用；手机只需安装/信任这一次。
-- 每次运行用当前网卡地址签发服务器证书（`certs/demo-cert.pem` + `certs/demo-key.pem`），SAN 包含 `localhost`、`127.0.0.1`、`<hostname>.local`、当前局域网 IPv4。
+- 首次运行生成一个本地 CA（`certs/elib-ca.crt` + 私钥），之后复用；手机只需安装/信任这一次。
+- 每次运行用当前网卡地址签发服务器证书（`certs/elib-cert.pem` + `certs/elib-key.pem`），SAN 包含 `localhost`、`127.0.0.1`、`<hostname>.local`、当前局域网 IPv4。
 - 私钥权限 0600；`certs/` 加入 `.gitignore`。
 - IP 变化后重新运行脚本并重启服务即可，不需要手机重新安装 CA。
-- 证书用 `openssl verify -CAfile certs/demo-ca.crt certs/demo-cert.pem` 自检。
-- 同时生成 `certs/demo-ca.mobileconfig`，iOS 打开 `/setup/ca.mobileconfig` 可一键安装；Android 下载 `/setup/ca.crt`。
-- `scripts/gen-cert.ps1` 用 .NET X509 API 实现同样逻辑（不依赖 OpenSSL 命令行），产出的文件名、
-  扩展名与 SAN/EKU/有效期完全一致，因此 `config.toml` 与 elib-server 无需区分平台；
-  Windows 权限用 `icacls` 收紧到当前用户（等效 0600），自检改用 `X509Chain` + 自定义信任根（等效 `openssl verify`）。
+- 证书用 `openssl verify -CAfile certs/elib-ca.crt certs/elib-cert.pem` 自检。
+- 同时生成 `certs/elib-ca.mobileconfig`，iOS 打开 `/setup/ca.mobileconfig` 可一键安装；Android 下载 `/setup/ca.crt`。
+- `scripts/gen-cert.ps1` 用 .NET X509 API 实现同样逻辑（不依赖 OpenSSL 命令行），产出 `elib-ca.crt` / `elib-ca.key` /
+  `elib-cert.pem` / `elib-key.pem` / `elib-ca.mobileconfig` 与相同的 SAN、EKU、有效期，因此 `config.toml` 与
+  elib-server 无需区分平台；Windows 权限用 `icacls` 收紧到当前用户（等效 0600），自检改用 `X509Chain` +
+  自定义信任根（等效 `openssl verify`）。
 
 手机信任步骤（写入 `docs/ops.md`）：
 
@@ -1321,10 +1322,10 @@ bind = "0.0.0.0"
 http_port = 8787
 https_port = 8443
 enable_https = true
-cert_path = "certs/demo-cert.pem"
-key_path = "certs/demo-key.pem"
-ca_path = "certs/demo-ca.crt"
-ca_mobileconfig_path = "certs/demo-ca.mobileconfig"
+cert_path = "certs/elib-cert.pem"
+key_path = "certs/elib-key.pem"
+ca_path = "certs/elib-ca.crt"
+ca_mobileconfig_path = "certs/elib-ca.mobileconfig"
 cookie_secure = false
 
 [data]
