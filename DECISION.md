@@ -680,6 +680,27 @@
 
 ---
 
+## ADR-048 单文件发行包：资源编进 exe、运行时释放、首次启动自动建号
+
+- **状态**：Accepted
+- **日期**：2026-12-10
+- **背景**：需要把系统交给不装 Rust/Node/OpenSSL 的管理员机器使用。原先必须携带仓库目录、两个前端 `dist`、`config.toml` 与 `certs/`，安装步骤多且容易漏；同时首次部署要手工执行 `admin create`。
+- **决策**：
+  - `crates/server/build.rs` 从资源根（默认仓库根，`ELIB_EMBED_ROOT` 可覆盖）用 `include_bytes!` 生成资源表，把 `config.toml`、`certs/**`、`apps/*/dist/**` 编进二进制；不引入 `rust-embed` 等新依赖。
+  - 运行期（`crates/server/src/embed.rs`）按 `ELIB_HOME` → 工作目录（有 `config.toml`）→ exe 目录 → 用户数据目录 的顺序确定“运行目录”，只释放**缺失**文件，然后 `set_current_dir`，因此 `config.toml` 里的相对路径语义不变。
+  - 发行配置由 `scripts/publish.ps1` 从仓库配置生成：清空 `proxy_url` 与 `google_api_key`，避免把开发机代理带进发行包。
+  - 首次启动若 `users` 表没有可用账号，自动创建 `admin / Changeme_123`（`elib_app` 中的常量与 `bootstrap_admin`），幂等；终端横幅与 WARN 日志提示立即改密码。
+  - `scripts/publish.ps1` 串起 前端构建 → 生成新证书 → 全量测试 → release 编译 → 打包 zip → 空目录自检（释放 + 首建号 + 真实登录）。
+- **后果**：
+  - 交付物是单文件 exe（约一个 exe + 启动说明），zip 携带 SHA256。
+  - 升级替换 exe 即可；已存在的 `config.toml`/`certs`/`data` 不被覆盖，运维改过的配置得以保留。
+  - 初始口令是公开的：这属于“局域网首次部署”的便利，**必须**在首次登录后修改；服务启动横幅、WARN 日志与发行说明都写明这一点。
+  - 证书的局域网 IP 是打包时的值；换网络后需重新生成证书（见 DESIGN 12.4 已知限制）。
+  - 二进制体积增加约 2 MB（前端 dist + 证书）。
+- **被否方案**：用 `rust-embed`（功能相同但引入新依赖，且默认行为需要额外开关）；把前端打成独立静态包随 zip 分发（多文件、易丢）；运行时调用 OpenSSL 生证书（Windows 机器未必有 OpenSSL）。
+
+---
+
 ## 待决事项
 
 以下问题尚未形成决策，等待用户确认；确认后新增 ADR 并更新 `DESIGN.md`：

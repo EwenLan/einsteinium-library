@@ -509,6 +509,28 @@ pnpm start
 - **下一步**：真机按 `/setup` 安装 CA 后复测 HTTPS 扫码；补 `docs/ops.md` 信任指引与终端二维码（M5-08 剩余部分）。
 - **需要用户确认**：是否还需要 `backup.ps1` 等其它 .sh 的 Windows 等价脚本。
 
+### 2026-12-10 · 单文件发行包（publish.ps1 + 内置资源释放 + 首次建号）
+
+- **目标**：一条命令构建发行版可执行文件；`config.toml`、前端静态资源与证书编进 exe、运行时释放；程序首次运行自动创建 `admin`（初始密码 `Changeme_123`）。
+- **完成**：
+  - `crates/server/build.rs`（新增）：用 `include_bytes!` 把 `config.toml`、`certs/**`、`apps/{admin,mobile}-web/dist/**` 生成资源表编进二进制；资源根默认仓库根，`ELIB_EMBED_ROOT` 可覆盖（路径非法时构建直接失败）；跳过 `san.cnf`/`*.csr`/`*.srl`；`rerun-if-changed` 覆盖 4 个来源。
+  - `crates/server/src/embed.rs`（新增）：运行目录解析（`ELIB_HOME` → 有 `config.toml` 的工作目录 → exe 目录 → 不可写时 `%LOCALAPPDATA%\EinsteiniumLibrary` 或 `~/.local/share/einsteinium-library`）；**只释放缺失文件**、拒绝 `..`/绝对路径、POSIX 下私钥落盘即 0600；释放后 `set_current_dir` 保证 `config.toml` 相对路径语义不变；`bootstrap_admin_if_needed` 负责首次建号并打印一次性口令提示。
+  - `crates/app/src/auth.rs`：新增 `BOOTSTRAP_ADMIN_{USERNAME,DISPLAY_NAME,PASSWORD}` 常量与幂等的 `AuthService::bootstrap_admin()`；补一条“初始口令满足密码策略（≥12 位、不含常见口令）”的单测。
+  - `crates/server/src/main.rs`：启动时先 `embed::prepare()/report()`，`serve` 在迁移后自动建号并把账号写进横幅；横幅新增“运行目录”与（程序目录不可写时的）回退提示；证书缺失提示与 `/setup` 文案改为同时给出 .sh/.ps1。
+  - `scripts/publish.ps1`（新增）：前端构建（构建期临时目录固定在 `.tmp/build`，绕开 esbuild 清理 `%TEMP%` 被拒的环境问题）→ `gen-cert.ps1` 重新生成证书（`-KeepCa` 可复用）→ `cargo test --workspace` → 组装嵌入根（发行配置清空 `proxy_url`/`google_api_key`）→ `ELIB_EMBED_ROOT` 下 `cargo build --release` → 打包 exe + `启动说明.txt` + zip + SHA256 → 空目录自检（自定义端口运行、健康检查、`admin/Changeme_123` 真实登录、9 项资源释放、已有 config.toml 未被覆盖、HTTPS 200）。
+  - `package.json` 增加 `package`（`pnpm package`）；AGENTS 第 4/7 节、README、DESIGN 12.4、DECISION ADR-048、TASKS M10-09 同步。
+- **验证**（Windows 11 26100 + PowerShell 7.6.10；`pnpm package` 全流程两次通过）：
+  - 产物：`dist/einsteinium-library-0.1.0-x64/einsteinium-library.exe`（15.5 MB，含内嵌资源）、`dist/einsteinium-library-0.1.0-x64.zip`（6.2 MB）+ `.sha256`。
+  - 自检：空目录首次运行释放 9 项（config.toml / 5 个证书文件 / 两个 `dist/index.html` / `data/elib.db`），`admin/Changeme_123` 登录返回 200 且 tags=`admin`，预置的 `config.toml` 端口未被覆盖，HTTPS 健康检查 200。
+  - `cargo fmt` / `clippy --all-targets -D warnings` 通过；`cargo test --workspace` **35 passed**（domain 9、app 7、infra 10、api 2、mcp 1、server 6，其中 server 新增 embed 4 条 + 首建号 1 条）。
+- **未完成 / 阻塞**：
+  - 内嵌证书的 SAN 是**打包时**的局域网 IP；换网络/换机器后手机 HTTPS 会不匹配，需要在服务器机器上重跑证书脚本（仓库脚本依赖 bash+openssl 或 PowerShell 7）——运行时自签能力（如 `rcgen`）尚未实现。
+  - 初始口令是公开的：靠横幅/日志/发行说明要求首登改密，尚无“首次登录强制改密”字段。
+  - 未做代码签名与自动更新；Windows SmartScreen 会提示未知发布者。
+- **新增决策**：ADR-048。
+- **下一步**：加 `must_change_password` 标志与首登强制改密；评估把证书生成搬进 Rust（`rcgen`）以支持任意机器首次自签；补 Windows 代码签名。
+- **需要用户确认**：是否接受“每次 `pnpm package` 重新生成 CA”（当前默认；`-KeepCa` 可保留）；是否需要首次登录强制改密。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

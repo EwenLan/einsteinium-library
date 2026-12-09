@@ -16,6 +16,14 @@ const FAILURE_WINDOW_MINUTES: i64 = 15;
 const MIN_PASSWORD_CHARS: usize = 12;
 const MAX_PASSWORD_CHARS: usize = 128;
 
+/// 发行版首次启动自动创建的管理员账号。
+///
+/// 这是一个**公开的初始口令**：部署后必须立刻用 `POST /api/v1/auth/change-password`
+/// 或 `elib-server admin reset-password` 改掉，服务启动横幅也会明确提示。
+pub const BOOTSTRAP_ADMIN_USERNAME: &str = "admin";
+pub const BOOTSTRAP_ADMIN_DISPLAY_NAME: &str = "管理员";
+pub const BOOTSTRAP_ADMIN_PASSWORD: &str = "Changeme_123";
+
 pub struct StoredUser {
     pub user: User,
     pub password_hash: String,
@@ -322,6 +330,22 @@ impl AuthService {
         };
         self.users.insert(&user, &password_hash).await?;
         Ok(user)
+    }
+
+    /// 首次启动（库中没有任何可用账号）时创建初始管理员；已有账号则返回 `None`。
+    ///
+    /// 幂等：服务每次启动都可调用，只有空库那一次会真正写入。
+    pub async fn bootstrap_admin(&self) -> Result<Option<User>, AuthError> {
+        if !self.users.list_accounts().await?.is_empty() {
+            return Ok(None);
+        }
+        self.create_admin(
+            BOOTSTRAP_ADMIN_USERNAME,
+            BOOTSTRAP_ADMIN_DISPLAY_NAME,
+            BOOTSTRAP_ADMIN_PASSWORD,
+        )
+        .await
+        .map(Some)
     }
 
     /// 供 CLI 重置密码；会吊销该用户全部会话。
@@ -641,5 +665,21 @@ mod tests {
         assert!(validate_username("ab").is_err());
         assert!(validate_username("librarian_1").is_ok());
         assert!(validate_username("bad name").is_err());
+    }
+
+    #[test]
+    fn bootstrap_credentials_satisfy_policies() {
+        // 初始口令不能因为密码策略（长度/常见口令）而让首次启动直接失败。
+        assert!(validate_username(BOOTSTRAP_ADMIN_USERNAME).is_ok());
+        assert!(validate_display_name(BOOTSTRAP_ADMIN_DISPLAY_NAME).is_ok());
+        assert!(
+            validate_password(
+                BOOTSTRAP_ADMIN_PASSWORD,
+                BOOTSTRAP_ADMIN_USERNAME,
+                BOOTSTRAP_ADMIN_DISPLAY_NAME
+            )
+            .is_ok(),
+            "初始口令必须满足密码策略"
+        );
     }
 }

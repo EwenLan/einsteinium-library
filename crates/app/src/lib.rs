@@ -14,7 +14,8 @@ pub mod loan;
 pub mod reservation;
 
 pub use auth::{
-    AuthContext, AuthError, AuthRepositoryError, AuthService, LoginOutcome, NewAccount,
+    AuthContext, AuthError, AuthRepositoryError, AuthService, BOOTSTRAP_ADMIN_DISPLAY_NAME,
+    BOOTSTRAP_ADMIN_PASSWORD, BOOTSTRAP_ADMIN_USERNAME, LoginOutcome, NewAccount,
     PasswordHashError, PasswordHasher, SessionRecord, SessionRepository, StoredUser, UpdateAccount,
     UserRepository,
 };

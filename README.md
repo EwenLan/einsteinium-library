@@ -31,6 +31,28 @@ pwsh -File scripts/gen-cert.ps1 -LanIp 192.168.1.29   # 手机访问用的局域
 cargo run -p elib-server -- admin reset-password --username admin
 ```
 
+## 发行版（单文件 exe，给不装 Rust/Node 的机器）
+
+```powershell
+pwsh -File scripts/publish.ps1                  # 或 pnpm package:win
+pwsh -File scripts/publish.ps1 -LanIp 192.168.1.20   # 指定手机访问用的局域网 IP（写入证书 SAN）
+```
+
+一条命令完成：构建两个前端 → 重新生成 TLS 证书 → `cargo test --workspace` → `cargo build --release`
+→ 打包 `dist/einsteinium-library-<版本>-<架构>.zip`（含 exe、启动说明、SHA256）→ 在空目录做一次
+“首次运行”自检（释放资源、建库、用 `admin / Changeme_123` 真实登录）。
+
+发行版的行为：
+
+- **内嵌**：`config.toml`（清空开发机代理/API key）、`certs/`、两个前端 `dist/` 全部编进 exe；
+- **释放**：首次运行写到“运行目录”（`ELIB_HOME` → 当前目录有 `config.toml` 时用当前目录 →
+  exe 所在目录 → 不可写时用 `%LOCALAPPDATA%\EinsteiniumLibrary`），**只写缺失文件**，不覆盖已有配置/证书/数据；
+- **首次建号**：空库时自动创建管理员 `admin / Changeme_123`，终端会提示立即改密码；
+- 升级只需替换 exe；删掉 `certs/` 或 `apps/` 再启动即可恢复内置版本。
+
+关于内嵌证书的已知限制：证书 SAN 里的局域网 IP 是打包时的值，换网络后手机端 HTTPS 会提示证书不匹配，
+需要在服务器机器上重新生成证书（见 [DESIGN.md](DESIGN.md) 12.4）。
+
 服务默认读取启动目录 `config.toml`：
 
 - Provider：`google_books` → `open_library` → `douban`；

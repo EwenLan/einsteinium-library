@@ -1,4 +1,5 @@
 mod config;
+mod embed;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
@@ -94,13 +95,18 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // 发行版：首次运行把内置的 config.toml / certs / 前端静态资源释放到运行目录，
+    // 之后所有相对路径都以该目录为基准（开发时就是仓库根，行为不变）。
+    let home = embed::prepare().context("准备运行目录失败")?;
+    embed::report(&home);
+
     match Cli::parse().command {
-        Command::Serve(args) => serve(args).await,
+        Command::Serve(args) => serve(args, &home).await,
         Command::Admin(args) => admin(args).await,
     }
 }
 
-async fn serve(args: ServeArgs) -> anyhow::Result<()> {
+async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
     let config_path = resolve_config_path(&args.config);
     let config = Config::load(&config_path)?;
     let pool = open_pool(&config).await?;
@@ -172,6 +178,7 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         Arc::new(SystemClock),
     ));
     let auth = build_auth_service(&pool);
+    let bootstrapped = embed::bootstrap_admin_if_needed(&auth).await?;
 
     let cert_path = PathBuf::from(&config.server.cert_path);
     let key_path = PathBuf::from(&config.server.key_path);
@@ -223,7 +230,14 @@ async fn serve(args: ServeArgs) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("监听 HTTP {http_addr} 失败"))?;
 
-    print_banner(&config, &mobile_url, &setup_url, https_enabled);
+    print_banner(
+        &config,
+        &mobile_url,
+        &setup_url,
+        https_enabled,
+        home,
+        bootstrapped,
+    );
 
     let http_server = axum::serve(http_listener, app.clone());
 
@@ -336,7 +350,7 @@ async fn download_file(
             tracing::warn!(%error, path = %path.display(), "读取证书失败");
             (
                 StatusCode::NOT_FOUND,
-                "证书不存在，请先在仓库根目录运行 ./scripts/gen-cert.sh",
+                "证书不存在：运行 ./scripts/gen-cert.sh（Windows 用 scripts/gen-cert.ps1）后重启服务",
             )
                 .into_response()
         }
@@ -347,7 +361,7 @@ fn build_setup_html(state: &ApiState) -> String {
     let cert_hint = if state.https_enabled {
         r#"<p class="ok">HTTPS 已启用。先安装证书，再用手机打开 HTTPS 地址。</p>"#
     } else {
-        r#"<p class="warn">HTTPS 未启用：手机只能使用拍照识别/手工输入。运行 <code>./scripts/gen-cert.sh</code> 后重启服务。</p>"#
+        r#"<p class="warn">HTTPS 未启用：手机只能使用拍照识别/手工输入。重新运行 scripts/gen-cert.sh（Windows 用 scripts/gen-cert.ps1）后重启服务。</p>"#
     };
 
     format!(
@@ -524,7 +538,14 @@ fn mask_proxy_url(raw: &str) -> String {
     }
 }
 
-fn print_banner(config: &Config, mobile_url: &str, setup_url: &str, https_enabled: bool) {
+fn print_banner(
+    config: &Config,
+    mobile_url: &str,
+    setup_url: &str,
+    https_enabled: bool,
+    home: &embed::RuntimeHome,
+    bootstrapped: bool,
+) {
     let admin_url = format!("http://127.0.0.1:{}/", config.server.http_port);
     println!();
     println!("  Einsteinium Library · 馆藏管理与扫码采编");
@@ -540,6 +561,76 @@ fn print_banner(config: &Config, mobile_url: &str, setup_url: &str, https_enable
             "未启用（仅拍照/手输）"
         }
     );
+    println!("  运行目录: {}", home.dir.display());
+    if home.used_fallback {
+        println!("            （程序目录不可写，已改用用户数据目录；可用 ELIB_HOME 指定）");
+    }
+    if bootstrapped {
+        println!(
+            "  初始账号: {} / {}（请立即修改密码）",
+            elib_app::BOOTSTRAP_ADMIN_USERNAME,
+            elib_app::BOOTSTRAP_ADMIN_PASSWORD
+        );
+    }
     println!("  提示:     手机与电脑需在同一 Wi-Fi；首次查询需能访问书目源。");
     println!();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 独立临时库 + 真实迁移：验证“空库自动建号、之后幂等、初始口令可登录”。
+    async fn temp_pool() -> anyhow::Result<(sqlx::SqlitePool, PathBuf)> {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or_default();
+        // 测试目录放在 target/ 下：不同环境（含沙箱）对系统临时目录的权限不一致。
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/elib-test-tmp")
+            .join(format!("bootstrap-{}-{stamp}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        let options = SqliteConnectOptions::new()
+            .filename(dir.join("elib.db"))
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(2)
+            .connect_with(options)
+            .await?;
+        sqlx::migrate!("../../migrations").run(&pool).await?;
+        Ok((pool, dir))
+    }
+
+    #[tokio::test]
+    async fn bootstrap_admin_only_runs_on_empty_database() {
+        let (pool, dir) = temp_pool().await.expect("准备测试库失败");
+        let auth = build_auth_service(&pool);
+
+        let created = auth.bootstrap_admin().await.expect("空库应创建初始管理员");
+        assert!(created.is_some(), "空库首次启动必须创建管理员");
+
+        let again = auth.bootstrap_admin().await.expect("重复调用不应报错");
+        assert!(again.is_none(), "已有账号时不得重复创建");
+
+        let outcome = auth
+            .login(
+                elib_app::BOOTSTRAP_ADMIN_USERNAME,
+                elib_app::BOOTSTRAP_ADMIN_PASSWORD,
+            )
+            .await
+            .expect("初始口令必须能登录");
+        assert!(
+            outcome
+                .context
+                .user
+                .tags
+                .contains(&elib_domain::Role::Admin)
+        );
+
+        pool.close().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

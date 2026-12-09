@@ -1221,6 +1221,41 @@ features/scanner/
 
 首次监听 `0.0.0.0` 时 macOS 会弹出“是否允许接受传入网络连接”，必须允许；否则手机无法访问。若管理员更换 Wi-Fi 或 IP 变化，地址与证书都要重新确认。
 
+### 12.4 发行版打包（单文件 exe）
+
+`scripts/publish.ps1` 产出一个**单文件可执行程序**加一个 zip；目标机器不需要 Node、pnpm、Rust 或 OpenSSL。
+
+构建期（`crates/server/build.rs`）把下列内容编进二进制：
+
+| 资源 | 来源 | 说明 |
+| --- | --- | --- |
+| `config.toml` | 打包脚本生成的发行配置 | 清空开发机的 `proxy_url` 与 `google_api_key` |
+| `certs/elib-ca.crt` 等 | `scripts/gen-cert.ps1 -ForceNewCa` | 本次发行专属的 CA + 服务器证书（含 SAN/IP） |
+| `apps/admin-web/dist/**` | `pnpm build:web` | 管理端静态资源 |
+| `apps/mobile-web/dist/**` | `pnpm build:web` | 手机端静态资源 |
+
+运行期（`crates/server/src/embed.rs`）解析“运行目录”并释放缺失资源：
+
+1. `ELIB_HOME` 环境变量；
+2. 当前工作目录已有 `config.toml`（开发/运维就地运行，行为与仓库一致）；
+3. 可执行文件所在目录（便携运行）；
+4. 程序目录不可写时退回 `%LOCALAPPDATA%\EinsteiniumLibrary`（macOS/Linux 为 `$XDG_DATA_HOME` 或 `~/.local/share`）。
+
+释放规则是**只写缺失文件**：运维改过的配置、证书、前端资源不会被覆盖；要恢复内置版本删除对应文件重启即可。
+释放后进程切到运行目录，`config.toml` 里的 `certs/`、`apps/`、`data/` 等相对路径因此无需改动。
+`*.key` / `*-key.pem` 在 POSIX 上释放后置 0600。
+
+首次启动（`users` 表没有可用账号）自动创建初始管理员 `admin / Changeme_123`
+（`elib_app::auth::BOOTSTRAP_ADMIN_*`），终端横幅与 WARN 日志都会提示立即改密码；
+该逻辑幂等，之后每次启动都不会重复创建。发行包自检会用这个口令走一次真实登录接口。
+
+打包脚本的验收链：前端构建 → 重新生成证书 → `cargo test --workspace` → `cargo build --release`
+→ 组装 zip → 在空目录运行 exe，校验 `certs/`、`apps/*/dist`、`data/elib.db` 释放、已有 `config.toml`
+未被覆盖、`admin / Changeme_123` 可登录。任何一步失败即中止并保留现场。
+
+已知限制：证书里的局域网 IP 是**打包时**的值；换网络/换机器后手机端 HTTPS 会提示不匹配，
+需要在服务器机器上重新生成证书（仓库脚本），或把 `ELIB_HOME` 指向带新证书的目录。
+
 ## 13. 错误码
 
 | code | HTTP | 场景 |
