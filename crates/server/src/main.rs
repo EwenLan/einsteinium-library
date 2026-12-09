@@ -95,12 +95,15 @@ async fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    // 先解析 CLI：`--help` / `--version` 由 clap 直接结束，不应该顺手往当前目录释放资源。
+    let cli = Cli::parse();
+
     // 发行版：首次运行把内置的 config.toml / certs / 前端静态资源释放到运行目录，
     // 之后所有相对路径都以该目录为基准（开发时就是仓库根，行为不变）。
     let home = embed::prepare().context("准备运行目录失败")?;
     embed::report(&home);
 
-    match Cli::parse().command {
+    match cli.command {
         Command::Serve(args) => serve(args, &home).await,
         Command::Admin(args) => admin(args).await,
     }

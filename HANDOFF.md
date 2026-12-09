@@ -516,7 +516,7 @@ pnpm start
   - `crates/server/build.rs`（新增）：用 `include_bytes!` 把 `config.toml`、`certs/**`、`apps/{admin,mobile}-web/dist/**` 生成资源表编进二进制；资源根默认仓库根，`ELIB_EMBED_ROOT` 可覆盖（路径非法时构建直接失败）；跳过 `san.cnf`/`*.csr`/`*.srl`；`rerun-if-changed` 覆盖 4 个来源。
   - `crates/server/src/embed.rs`（新增）：运行目录解析（`ELIB_HOME` → 有 `config.toml` 的工作目录 → exe 目录 → 不可写时 `%LOCALAPPDATA%\EinsteiniumLibrary` 或 `~/.local/share/einsteinium-library`）；**只释放缺失文件**、拒绝 `..`/绝对路径、POSIX 下私钥落盘即 0600；释放后 `set_current_dir` 保证 `config.toml` 相对路径语义不变；`bootstrap_admin_if_needed` 负责首次建号并打印一次性口令提示。
   - `crates/app/src/auth.rs`：新增 `BOOTSTRAP_ADMIN_{USERNAME,DISPLAY_NAME,PASSWORD}` 常量与幂等的 `AuthService::bootstrap_admin()`；补一条“初始口令满足密码策略（≥12 位、不含常见口令）”的单测。
-  - `crates/server/src/main.rs`：启动时先 `embed::prepare()/report()`，`serve` 在迁移后自动建号并把账号写进横幅；横幅新增“运行目录”与（程序目录不可写时的）回退提示；证书缺失提示与 `/setup` 文案改为同时给出 .sh/.ps1。
+  - `crates/server/src/main.rs`：启动时先 `Cli::parse()` 再 `embed::prepare()/report()`（`--help` / `--version` 不再顺手往当前目录释放资源），`serve` 在迁移后自动建号并把账号写进横幅；横幅新增“运行目录”与（程序目录不可写时的）回退提示；证书缺失提示与 `/setup` 文案改为同时给出 .sh/.ps1。
   - `scripts/publish.ps1`（新增）：前端构建（构建期临时目录固定在 `.tmp/build`，绕开 esbuild 清理 `%TEMP%` 被拒的环境问题）→ `gen-cert.ps1` 重新生成证书（`-KeepCa` 可复用）→ `cargo test --workspace` → 组装嵌入根（发行配置清空 `proxy_url`/`google_api_key`）→ `ELIB_EMBED_ROOT` 下 `cargo build --release` → 打包 exe + `启动说明.txt` + zip + SHA256 → 空目录自检（自定义端口运行、健康检查、`admin/Changeme_123` 真实登录、9 项资源释放、已有 config.toml 未被覆盖、HTTPS 200）。
   - `package.json` 增加 `package`（`pnpm package`）；AGENTS 第 4/7 节、README、DESIGN 12.4、DECISION ADR-048、TASKS M10-09 同步。
 - **验证**（Windows 11 26100 + PowerShell 7.6.10；`pnpm package` 全流程两次通过）：
