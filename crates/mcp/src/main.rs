@@ -156,7 +156,7 @@ async fn open_pool(config: &Config) -> anyhow::Result<sqlx::SqlitePool> {
     let data_dir = PathBuf::from(&config.data.dir);
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("创建数据目录 {} 失败", data_dir.display()))?;
-    let database_path = data_dir.join("elib-demo.db");
+    let database_path = data_dir.join("elib.db");
     let options = SqliteConnectOptions::new()
         .filename(&database_path)
         .create_if_missing(true)

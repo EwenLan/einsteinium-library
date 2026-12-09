@@ -33,9 +33,9 @@
 | ADR-023 | 手机端 v1 范围：查书/借还/扫码建书；盘点延后 | Accepted |
 | ADR-024 | v1 静态资源磁盘托管，单二进制/Tauri 延后 | Accepted |
 | ADR-025 | 逾期为派生状态，不落库 | Accepted |
-| ADR-026 | 演示阶段用豆瓣移动端接口作为最后回退书目源 | Accepted（仅 Demo） |
-| ADR-027 | Demo 前端/工具链版本：React 19 + Ant Design 6 + Vite 7 | Accepted |
-| ADR-028 | Demo 不实现认证，仅限可信局域网 | Accepted（仅 Demo） |
+| ADR-026 | 本地阶段用豆瓣移动端接口作为最后回退书目源 | Accepted（仅内部试用） |
+| ADR-027 | 当前前端/工具链版本：React 19 + Ant Design 6 + Vite 7 | Accepted |
+| ADR-028 | 早期版本不实现认证，仅限可信局域网 | Superseded by ADR-031 |
 | ADR-029 | Google Books / Open Library 通过配置的 HTTP 代理访问 | Accepted |
 | ADR-030 | 扫码录入先落书目表，ISBN 唯一且幂等 | Accepted |
 | ADR-031 | Argon2id + 服务端会话 + CSRF 的认证方案 | Accepted |
@@ -354,43 +354,43 @@
 
 ---
 
-## ADR-026 演示阶段用豆瓣移动端接口作为最后回退书目源
+## ADR-026 当前阶段用豆瓣移动端接口作为最后回退书目源
 
-- **状态**：Accepted（仅 Demo；生产前必须替换或取得授权）
+- **状态**：Accepted（仅内部试用；生产前必须替换或取得授权）
 - **日期**：2026-12-06
-- **背景**：Demo 需要验证“扫 ISBN → 拿书目”。直连 Google Books、Open Library 在当前网络不可达；通过代理可访问，但 Google Books 当前返回 429（共享代理配额耗尽），Open Library 覆盖尚可但存在脏数据。豆瓣移动端 `rexxar` 接口对中英文 ISBN 都能返回书名、作者、出版社、年份、页数、价格、简介与封面，且不需要 API key。
+- **背景**：当前版本需要验证“扫 ISBN → 拿书目”。直连 Google Books、Open Library 在当前网络不可达；通过代理可访问，但 Google Books 当前返回 429（共享代理配额耗尽），Open Library 覆盖尚可但存在脏数据。豆瓣移动端 `rexxar` 接口对中英文 ISBN 都能返回书名、作者、出版社、年份、页数、价格、简介与封面，且不需要 API key。
 - **决策**：
   - Provider 优先级为 **Google Books → Open Library → 豆瓣**（`config.toml` 可调整）。
   - 豆瓣作为最后回退；只按 ISBN 发起 GET，不抓 HTML、不模拟登录、不批量爬取；结果写 SQLite 缓存。
-  - 响应与界面标注 `source=douban`，并在 README/HANDOFF 明示“仅演示、未获长期授权”。
+  - 响应与界面标注 `source=douban`，并在 README/HANDOFF 明示“仅内部试用、未获长期授权”。
   - 不把豆瓣用于 5 万条全量补全或任何后台批量任务；生产版本必须切换到有授权/SLA 的书目源。
 - **后果**：
-  - Google 配额耗尽时仍能拿到书目，Demo 不中断。
+  - Google 配额耗尽时仍能拿到书目，当前版本不中断。
   - 接口未公开、可能限流/变更/封禁，且使用条款存在不确定性；不能作为交付依赖。
   - 封面需后端带 `Referer` 代理，已实现内存缓存（100 张，重启清空）。
 - **被否方案**：只用 Google Books（当前 429 会中断）；只用 Open Library（中文与数据质量不稳定）；抓豆瓣 HTML（更脆弱且更接近爬虫）。
 
-## ADR-027 Demo 前端/工具链版本：React 19 + Ant Design 6 + Vite 7
+## ADR-027 当前前端/工具链版本：React 19 + Ant Design 6 + Vite 7
 
 - **状态**：Accepted
 - **日期**：2026-12-06
 - **背景**：初版文档按 Ant Design 5 规划；实际安装时 Ant Design 6 已稳定，antd-mobile 5.43 的 peer 依赖已声明支持 React 19，Vite 7 为当前稳定线。
-- **决策**：Demo 采用 React 19.3、TypeScript 5.9、Vite 7.3、Ant Design 6.7、antd-mobile 5.43、`@zxing/browser` 0.2.1 + `@zxing/library` 0.23.0；后端用 sqlx 0.9、axum 0.8.9、axum-server 0.9（rustls-ring）。
+- **决策**：当前版本采用 React 19.3、TypeScript 5.9、Vite 7.3、Ant Design 6.7、antd-mobile 5.43、`@zxing/browser` 0.2.1 + `@zxing/library` 0.23.0；后端用 sqlx 0.9、axum 0.8.9、axum-server 0.9（rustls-ring）。
 - **后果**：
   - 安装与构建已验证通过；AntD 6 与 5 的 API 有差异，后续管理端按 6 编写。
   - sqlx 0.9 要求 Rust ≥ 1.94，`rust-toolchain.toml` 固定 stable；不再兼容更旧工具链。
   - `AGENTS.md`/`DESIGN.md` 的版本表已同步；升级主版本仍需 ADR。
 - **被否方案**：锁 React 18 + AntD 5（需要 React 19 兼容补丁，且旧主版本维护成本更高）。
 
-## ADR-028 Demo 不实现认证，仅限可信局域网
+## ADR-028 早期版本不实现认证，仅限可信局域网
 
-- **状态**：Accepted（仅 Demo；接入真实数据前必须移除）
+- **状态**：Superseded by ADR-031（认证已实现）
 - **日期**：2026-12-06
-- **背景**：本轮目标是验证扫码、书目查询与录入，没有借阅人/流通数据；M2 才实现账号、会话与角色。
-- **决策**：Demo 的页面与写接口需要登录；公开接口仅限健康检查、ISBN 元数据、封面与静态资源。服务监听 `0.0.0.0` 以便手机访问；README/HANDOFF 明确“仅可信局域网、禁止端口映射到公网”。
+- **背景**：早期版本的目标是验证扫码、书目查询与录入，没有借阅人/流通数据；账号、会话与权限标签在后续阶段实现。
+- **决策**：早期版本不实现认证，仅监听可信局域网；后续由 ADR-031 引入 Argon2id + 服务端会话 + CSRF。当前版本页面与写接口需要登录，公开接口仅限健康检查、ISBN 元数据、封面与静态资源。
 - **后果**：
   - 未登录只能查 ISBN 元数据与封面；录入书目、借还、用户管理均需会话。
-  - Demo 管理员由 CLI 创建，不开放公开注册；接入真实借阅数据前仍需补审计、备份与 HTTPS-only 配置。
+  - 当前版本管理员由 CLI 创建，不开放公开注册；接入真实借阅数据前仍需补审计、备份与 HTTPS-only 配置。
 - **被否方案**：公开注册（局域网内可被抢占管理员）；只监听 localhost（手机无法访问，违背目标）。
 
 ## ADR-029 Google Books / Open Library 通过配置的 HTTP 代理访问
@@ -437,7 +437,7 @@
   - 管理员创建的馆员账号可编辑显示名/状态、重置密码；删除为软删除并吊销会话。
 - **后果**：
   - 不依赖 JWT，可即时吊销；密码与会话 token 均不可逆存储。
-  - Demo 默认 `cookie_secure=false` 以兼容 HTTP 管理端；只走 HTTPS 时必须改为 true。
+  - 当前版本默认 `cookie_secure=false` 以兼容 HTTP 管理端；只走 HTTPS 时必须改为 true。
   - 登录限流是进程内状态，重启清零；单机场景可接受。
 - **被否方案**：JWT（吊销复杂）；bcrypt（Argon2id 更符合当前 OWASP 建议）；公开注册（局域网被抢占风险）。
 
@@ -447,7 +447,7 @@
 - **日期**：2026-12-07
 - **背景**：需要尽快让馆员完成“搜索 → 借出 → 归还”，但 `items` 副本、馆藏码、位置尚未实现。
 - **决策**：
-  - 新增 `loans` 表直接引用 `books.id`，每书目在 Demo 中视为一册；借阅人暂存 `borrower_name` 文本。
+  - 新增 `loans` 表直接引用 `books.id`，每书目在当前版本中视为一册；借阅人暂存 `borrower_name` 文本。
   - 部分唯一索引 `ux_loans_active_book` 保证同一书目只有一条 active 借阅；重复借出返回 409。
   - 归还写 `returned_at/status/return_operator_id`，书目可借状态由 active 借阅派生。
 - **后果**：
@@ -476,12 +476,12 @@
 - **背景**：真机使用反馈“扫码之后没有录入数据库”。服务端日志显示书目查询成功，但没有任何 `POST /books/from-isbn` 请求；早期设计要求扫码后额外点“录入馆藏”，该步骤在实际使用中被忽略。
 - **决策**：
   - 摄像头/拍照识别成功、元数据查询成功后，前端自动调用 `POST /api/v1/books/from-isbn`，不再要求二次点击。
-  - 手工输入（含 Demo ISBN 按钮）仍保留“录入馆藏”确认，避免误录。
+  - 手工输入（含当前版本 ISBN 按钮）仍保留“录入馆藏”确认，避免误录。
   - 已存在 ISBN 返回 `200 created:false`，UI 显示“馆藏中已有此书”，不新增重复书目。
   - 自动录入失败（网络/鉴权）时保留结果页与“录入馆藏”重试按钮，并提示失败原因。
 - **后果**：
   - 扫码即产生书目记录，符合“扫码录入”的直觉；唯一 ISBN 约束保证重复扫描幂等。
-  - 误扫会生成书目；Demo 暂未提供书目删除/撤销，后续可加“撤销上次录入”或软删除。
+  - 误扫会生成书目；当前版本暂未提供书目删除/撤销，后续可加“撤销上次录入”或软删除。
 - **被否方案**：继续强制二次确认（实际使用中漏点）；所有查询都自动录入（手工搜索会误录）；扫码后弹窗确认（多一步，移动端打断）。
 
 ## ADR-035 Origin 校验按主机名宽松匹配，CSRF 为主防线

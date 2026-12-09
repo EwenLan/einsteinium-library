@@ -18,7 +18,7 @@ dist/
 .pnpm-store/
 pnpm-debug.log*
 
-# Demo data and local artifacts
+# Local data and artifacts
 data/
 certs/
 *.db

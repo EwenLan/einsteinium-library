@@ -12,7 +12,7 @@ const MAX_CACHE_ENTRIES: usize = 100;
 const DOUBAN_REFERER: &str = "https://book.douban.com/";
 
 /// 按 ISBN 抓取并代理封面，避免浏览器直连豆瓣图床时的 418。
-/// 仅用于演示：内存缓存、最多 100 张；生产应改为磁盘/对象存储并做持久化。
+/// 当前实现：内存缓存、最多 100 张；生产应改为磁盘/对象存储并做持久化。
 pub struct CoverService {
     direct_client: Client,
     proxied_client: Client,

@@ -2,7 +2,7 @@
 
 面向小型工作室的自托管图书馆借阅管理系统，目标规模约 5 万册。Rust 后端在管理员 Mac 上单机运行，React + Ant Design 提供桌面管理端，手机浏览器通过局域网扫码完成采编、查询与借还；数据存 SQLite。
 
-> **当前状态（2026-12-09）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
+> **当前状态（2026-12-10）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
 
 ## 快速开始
 
@@ -10,12 +10,12 @@
 
 ```bash
 pnpm install
-./scripts/gen-cert.sh      # 生成演示用本地 CA 与 HTTPS 证书
+./scripts/gen-cert.sh      # 生成本地 CA 与 HTTPS 证书
 
 # 首次部署：创建管理员（默认只有 admin 标签，只能管理账号）
 cargo run -p elib-server -- admin create --username admin --display-name 管理员
 
-pnpm demo                  # 构建两个前端并启动 Rust 服务
+pnpm start                  # 构建两个前端并启动 Rust 服务
 ```
 
 已有管理员忘记密码：
@@ -28,7 +28,8 @@ cargo run -p elib-server -- admin reset-password --username admin
 
 - Provider：`google_books` → `open_library` → `douban`；
 - Google Books / Open Library 走 `[metadata].proxy_url`，豆瓣直连；
-- `[server].cookie_secure` 默认 `false`（Demo 同时提供 HTTP 管理端）；只走 HTTPS 时建议 `true`。
+- `[server].cookie_secure` 默认 `false`（当前版本同时提供 HTTP 管理端）；只走 HTTPS 时建议 `true`；
+- 数据库：`data/elib.db`；证书：`certs/elib-ca.crt`、`certs/elib-cert.pem`、`certs/elib-key.pem`。
 
 启动后：
 
@@ -94,7 +95,7 @@ cargo build -p elib-mcp
 # MCP client 配置见 mcp.example.json；Skill 见 skills/elib-catalog/SKILL.md
 ```
 
-## 已实现（Demo）
+## 已实现
 
 | 模块 | 状态 |
 | --- | --- |
@@ -147,7 +148,7 @@ pnpm --filter @elib/shared test
 
 ## 重要说明
 
-- 豆瓣接口只用于 Demo，生产需替换为授权书目源（ADR-026）。
+- 豆瓣接口仅作为当前回退源，生产需替换为授权书目源（ADR-026）。
 - **Google Books 当前 429 的原因**：代理能正常访问 Google（`google.com` 200），但 `books.googleapis.com` 返回 `RESOURCE_EXHAUSTED`/429，响应明确写着 `Quota exceeded ... 'Queries per day' ... consumer 'project_number:624717413613'`，且 `quota_limit_value: "0"`。代码和配置中没有 API key；匿名/无项目配额的请求会落到一个默认项目上，无法使用 Books API 配额。直连 Google 在当前网络会超时，所以代理本身不是根因。
 - **解决方式**：在 Google Cloud 创建项目 → 启用 Books API → 创建 API key（限制到 Books API）→ 配置 `[metadata].google_api_key`，或设置环境变量 `GOOGLE_BOOKS_API_KEY`。Books API 默认配额有限，5 万册全量补全仍需配额评估/批量策略。
 - 在拿到 key 前，系统按 Google → Open Library → 豆瓣回退；目前实际以 Open Library/豆瓣为主。
@@ -164,7 +165,7 @@ pnpm --filter @elib/shared test
 | [AGENTS.md](AGENTS.md) | 工程契约：技术栈、分层、命令、测试、安全、DoD |
 | [DESIGN.md](DESIGN.md) | 系统结构、标签数据模型/权限、流程、API、HTTPS、性能 |
 | [DECISION.md](DECISION.md) | ADR（标签权限、书目标签、导出、二维码、MCP） |
-| [TASKS.md](TASKS.md) | M0–M10、Demo 纵切片、Backlog |
+| [TASKS.md](TASKS.md) | M0–M10、初始功能纵切片、Backlog |
 | [HANDOFF.md](HANDOFF.md) | 会话上下文、验证记录、下一步、待确认问题 |
 | [skills/elib-catalog/SKILL.md](skills/elib-catalog/SKILL.md) | Harness MCP Skill |
 | [mcp.example.json](mcp.example.json) | MCP 注册示例 |

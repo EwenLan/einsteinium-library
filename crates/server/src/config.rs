@@ -90,11 +90,11 @@ fn default_true() -> bool {
 }
 
 fn default_ca_path() -> String {
-    "certs/demo-ca.crt".to_string()
+    "certs/elib-ca.crt".to_string()
 }
 
 fn default_ca_mobileconfig_path() -> String {
-    "certs/demo-ca.mobileconfig".to_string()
+    "certs/elib-ca.mobileconfig".to_string()
 }
 
 fn default_providers() -> Vec<String> {

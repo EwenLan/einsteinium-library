@@ -404,7 +404,7 @@ input {
   flex: 0 0 auto;
 }
 
-.demo-row {
+.sample-row {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;

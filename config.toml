@@ -3,11 +3,11 @@ bind = "0.0.0.0"
 http_port = 8787
 https_port = 8443
 enable_https = true
-cert_path = "certs/demo-cert.pem"
-key_path = "certs/demo-key.pem"
-ca_path = "certs/demo-ca.crt"
-ca_mobileconfig_path = "certs/demo-ca.mobileconfig"
-# Demo 同时提供 HTTP 管理端，默认不强制 Secure cookie；只走 HTTPS 时建议改为 true
+cert_path = "certs/elib-cert.pem"
+key_path = "certs/elib-key.pem"
+ca_path = "certs/elib-ca.crt"
+ca_mobileconfig_path = "certs/elib-ca.mobileconfig"
+# 当前同时提供 HTTP 管理端，默认不强制 Secure cookie；只走 HTTPS 时建议改为 true
 cookie_secure = false
 
 [data]

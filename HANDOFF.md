@@ -2,11 +2,11 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-10 02:25（Asia/Shanghai）
+> 最后更新：2026-12-10 02:40（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
-**多标签权限馆藏 Demo 已可运行**：一个账号可组合 admin/librarian/book_manager/reader 标签，权限取并集；admin 仅账号管理，librarian 采编/编辑/导出，book_manager 借还/保留/导出，reader 只查询。书目有类型标签、四项馆藏计数、可编辑元数据；桌面 3 秒实时动态、Excel 导出、登录页二维码；独立 `elib-mcp` 仅暴露书目工具。副本/馆藏码/位置、盘点、批量导入、审计写入仍未实现。
+**多标签权限馆藏管理已可运行**：一个账号可组合 admin/librarian/book_manager/reader 标签，权限取并集；admin 仅账号管理，librarian 采编/编辑/导出，book_manager 借还/保留/导出，reader 只查询。书目有类型标签、四项馆藏计数、可编辑元数据；桌面 3 秒实时动态、Excel 导出、登录页二维码；独立 `elib-mcp` 仅暴露书目工具。副本/馆藏码/位置、盘点、批量导入、审计写入仍未实现。
 
 ## 2. 本会话做了什么
 
@@ -15,7 +15,7 @@
 - 两轮需求访谈，确认部署、扫码、v1 范围、存量数据、元数据、权限、借阅规则与平台。
 - 建立 `AGENTS.md`、`DESIGN.md`、`DECISION.md`、`TASKS.md`、`HANDOFF.md`。
 
-### 2.2 Demo 纵切片（第二段）
+### 2.2 初始功能纵切片（第二段）
 
 - 建立 Cargo workspace：`elib-domain` / `elib-app` / `elib-infra` / `elib-api` / `elib-server`。
 - 建立 pnpm workspace：`@elib/mobile-web`、`@elib/admin-web`、`@elib/shared`、`@elib/api-client`。
@@ -147,6 +147,13 @@
 - 禁止把 `data/`、`certs/`、`.env`、密钥、依赖/构建产物加入提交。
 - 本次已将标签权限、导出、二维码、MCP、扫码修复等全部变更提交并推送：`3a7178a feat: add multi-tag permissions, catalog tooling, export, QR and MCP`。
 
+### 2.16 第十六段：正式命名清理（2026-12-10）
+
+- 用户要求：项目已进入正式运行，不再使用旧命名；README 快速开始改用 `pnpm start`。
+- 已把旧启动脚本改名为 `pnpm start`；数据库改名为 `data/elib.db`；证书改名为 `certs/elib-*`；服务横幅、CLI about、User-Agent、手机端示例/文案、脚本与文档中的旧命名全部清理。
+- 已复制并校验现有业务数据到 `data/elib.db`，重新生成服务器证书与 mobileconfig；`pnpm start`、设置页、登录、书目查询、MCP 查询均验证通过，源码/文档中不再有旧命名。
+- 本次变更将提交并推送；后续每项工作按 AGENTS 第 15 节执行。
+
 ## 3. 需求结论（已确认）
 
 | 维度 | 结论 |
@@ -170,7 +177,7 @@
 | --- | --- | --- |
 | 数据库 | SQLite（WAL、bundled），不引入外部 DB | 003 |
 | 后端 | Rust + axum + sqlx + utoipa（OpenAPI 待实现） | 004/005 |
-| 认证 | 服务端会话 + HttpOnly Cookie + CSRF，不用 JWT（已实现 Demo） | 006/031 |
+| 认证 | 服务端会话 + HttpOnly Cookie + CSRF，不用 JWT（已实现） | 006/031 |
 | 馆藏码 | `EIN-` + 8 位序号 + 2 位 MOD 97-10 校验；QR `ELIB1:I:` | 007 |
 | 扫码分工 | ISBN 管书目，馆藏码管流通 | 008 |
 | 手机 | HTTPS 自签实时扫码 + 拍照/手输兜底 | 009 |
@@ -180,12 +187,12 @@
 | 盘点 | 会话快照对账，不自动改状态 | 014 |
 | 审计 | 同事务、append-only（未实现） | 015 |
 | 时间/ID | UTC + Asia/Shanghai；UUIDv7 + 独立业务码（未实现） | 017/018 |
-| 契约 | OpenAPI 生成 TS 客户端（Demo 用手写客户端） | 019 |
+| 契约 | OpenAPI 生成 TS 客户端（当前版本用手写客户端） | 019 |
 | 导入 | 每 ISBN 默认 1 册，重复行只报告 | 021 |
 | 逾期 | 查询派生，不落库 | 025 |
-| **Demo 书目源** | **豆瓣移动端接口，仅演示；生产前替换/授权** | **026** |
-| **Demo 工具链** | **React 19 + AntD 6 + Vite 7 + sqlx 0.9** | **027** |
-| **Demo 安全** | **Argon2id + 会话 + CSRF；仅可信局域网，禁止公网映射** | **028/031** |
+| **当前书目源** | **豆瓣移动端接口，仅内部试用；生产前替换/授权** | **026** |
+| **当前工具链** | **React 19 + AntD 6 + Vite 7 + sqlx 0.9** | **027** |
+| **本地安全** | **Argon2id + 会话 + CSRF；仅可信局域网，禁止公网映射** | **028/031** |
 
 ## 5. 仓库状态
 
@@ -201,12 +208,12 @@
 ├── config.toml
 ├── scripts/gen-cert.sh
 ├── certs/   (gitignored：CA、服务器证书、私钥)
-├── data/    (gitignored：elib-demo.db)
+├── data/    (gitignored：elib.db)
 └── target/  node_modules/  .cargo-home/  .pnpm-store/  (gitignored)
 ```
 
 - 分支 `main`，初始 commit `cd8d9eb`；本轮改动**均未提交**。
-- Demo 服务可能仍在后台运行（8787/8443）；如端口占用，先停止旧进程再 `pnpm demo`。
+- 服务可能仍在后台运行（8787/8443）；如端口占用，先停止旧进程再 `pnpm start`。
 - `certs/` 与 `data/` 是本机生成物，不随仓库分发。
 
 ## 6. 本机环境（已核实）
@@ -218,13 +225,13 @@
 | Node / pnpm | v24.14.1 / 11.24.0 |
 | 后端依赖 | axum 0.8.9、axum-server 0.9.2（rustls-ring）、sqlx 0.9.1、reqwest 0.13.5（native-tls 出站） |
 | 前端依赖 | React 19.3.1、Ant Design 6.7.2、antd-mobile 5.43.0、Vite 7.3.8、TS 5.9.3、ZXing browser 0.2.1 / library 0.23.0 |
-| 数据目录 | `data/elib-demo.db`（metadata_cache / books / user_tags / book_tags / users / sessions / loans / reservations / audit_logs） |
-| 证书 | `certs/demo-ca.crt`、`certs/demo-cert.pem`、`certs/demo-key.pem` |
+| 数据目录 | `data/elib.db`（metadata_cache / books / user_tags / book_tags / users / sessions / loans / reservations / audit_logs） |
+| 证书 | `certs/elib-ca.crt`、`certs/elib-cert.pem`、`certs/elib-key.pem` |
 | 局域网 IP | 192.168.1.29（生成证书时；变化后需重跑 `./scripts/gen-cert.sh`） |
 
 > 本机 cargo 默认会写 `~/.cargo`，当前沙箱下不可写，因此构建时使用了工作区内 `CARGO_HOME=$PWD/.cargo-home`。普通开发机直接 `cargo` 即可。
 
-## 7. Demo 运行与验证
+## 7. 本地运行与验证
 
 ### 7.1 运行
 
@@ -232,7 +239,7 @@
 pnpm install
 ./scripts/gen-cert.sh
 cargo run -p elib-server -- admin create --username admin --display-name 管理员
-pnpm demo
+pnpm start
 ```
 
 已有管理员忘记密码：`cargo run -p elib-server -- admin reset-password --username admin`。
@@ -277,14 +284,14 @@ pnpm demo
 
 ## 8. 已知偏离与限制
 
-1. **豆瓣接口**：未公开、无 SLA、可能限流/变更；只用于 Demo，不能直接作为生产源（ADR-026）。
-2. **认证已实现，但仍是 Demo 级**：`cookie_secure=false` 以兼容 HTTP 管理端；只走 HTTPS 时应改 true；登录限流是进程内状态；无审计日志写入、无会话清理任务。
+1. **豆瓣接口**：未公开、无 SLA、可能限流/变更；仅作为当前回退源，不能直接作为生产源（ADR-026）。
+2. **认证已实现，但仍是当前版本**：`cookie_secure=false` 以兼容 HTTP 管理端；只走 HTTPS 时应改 true；登录限流是进程内状态；无审计日志写入、无会话清理任务。
 3. **目录未完全按目标**：缺 `elib-tools`、OpenAPI、完整迁移、seed、CI；`api-client` 是手写类型而非生成。
 4. **版本前移**：AntD 6、sqlx 0.9、Vite 7；已同步 AGENTS/DECISION。
 5. **Google 配额**：共享代理的 Google Books 配额已耗尽（429）；若需要 Google 正向命中，需配置带 API key 的配额或等待配额恢复。
 6. **封面缓存**：进程内 `HashMap` 最多 100 张，重启清空；生产应改持久化。
 7. **无负缓存**：查不到的书目不会缓存，重复查询会再次请求上游。
-8. **HTTPS 证书**：自签 CA，仅本机演示；IP 变化只需重跑证书脚本（复用 CA），重启服务；iOS 需手动信任。
+8. **HTTPS 证书**：自签 CA，仅本机本地；IP 变化只需重跑证书脚本（复用 CA），重启服务；iOS 需手动信任。
 9. **前端包体**：两个 app 都有 >500 KB chunk 警告；后续做路由/依赖拆包。
 10. **无 lint 配置**：ESLint/Prettier 尚未接入；当前只做 `tsc` 与 Rust clippy。
 11. **借阅/馆藏粒度**：用书目四项计数表达多册；没有 `items` 副本、位置、馆藏码；借阅人/保留人暂存姓名文本。
@@ -313,12 +320,12 @@ pnpm demo
 | --- | --- | --- | --- |
 | Q1 | 真机实时扫码是否成功？机型/系统？ | 未测 | D-10 出口 |
 | Q2 | 是否提供 Google Books API key/独立配额？ | 暂无，Google 当前 429 | 书目主源可用性 |
-| Q2b | 豆瓣能否作为长期源？是否接受付费 API/提供元数据表格？ | 仅 Demo | 生产书目质量与合规 |
+| Q2b | 豆瓣能否作为长期源？是否接受付费 API/提供元数据表格？ | 仅内部试用 | 生产书目质量与合规 |
 | Q3 | 标签纸规格与打印机型号 | A4 64×34 mm，3×8 | M8 |
 | Q4 | 借阅参数（类型、借期、上限、续借） | 正式 30/5/1×14；实习 14/3/1×7；访客 7/1/0 | M4/M9 |
 | Q5 | 5 万条 ISBN 清单真实格式 | 单列，复本未知 | M6 |
 | Q6 | 手机是否接受安装自签 CA | 接受；否则全程拍照 | M5 |
-| Q7 | 数据目录/备份落点 | Demo 在 `data/`；生产建议外置盘/NAS | M9 |
+| Q7 | 数据目录/备份落点 | 当前版本数据在 `data/`；生产建议外置盘/NAS | M9 |
 | Q8 | 是否需要开机自启 | 先手动 | M10 |
 | Q9 | 馆员人数/角色分配 | 1 admin + 1–2 librarian | M2 |
 | Q10 | 中图法/索书号是否需要 | 自由文本 | M3 |
@@ -327,22 +334,22 @@ pnpm demo
 
 ## 11. 风险提醒
 
-1. **豆瓣源不可依赖**：随时可能 429/变更；Demo 成功不代表生产可用。
-2. **认证是 Demo 级 + 0.0.0.0**：`cookie_secure=false`、限流在进程内；同一 Wi-Fi 下应视为可信网络，不要连公共 Wi-Fi 演示。
+1. **豆瓣源不可依赖**：随时可能 429/变更；当前版本可用不代表生产可用。
+2. **当前版本认证监听 0.0.0.0**：`cookie_secure=false`、限流在进程内；同一 Wi-Fi 下应视为可信网络，不要连公共 Wi-Fi。
 3. **证书摩擦**：iOS 安装/信任步骤较多；拍照兜底必须保留。
 4. **真机浏览器差异**：iOS Safari 的 `getUserMedia`、自动播放、权限提示与 Chromium 不同，必须真机测。
 5. **补全期望**：5 万条全量在线补全不现实，仍按 ADR-011 作为慢任务设计。
-6. **数据安全**：Demo 已有 users/loans 等业务数据，但没有备份任务；进入真实数据前必须做备份与恢复演练。
+6. **数据安全**：当前版本已有 users/loans 等业务数据，但没有备份任务；进入真实数据前必须做备份与恢复演练。
 
 ## 12. 恢复会话步骤
 
 1. 读 `AGENTS.md` 第 3、4、8、15 节。
 2. 读 `DESIGN.md` 第 5–10 节（领域/数据/流程/算法/API）。
-3. 读 `TASKS.md`：Demo 纵切片与 M1 的 DOING 项。
+3. 读 `TASKS.md`：初始功能纵切片与 M1 的 DOING 项。
 4. 读本文件第 7–10 节。
 5. `git status` + `git log --oneline -5`；确认哪些改动未提交。
 6. 先跑 `cargo test --workspace` 与 `pnpm typecheck`，再决定是否启动服务。
-7. 若用户提出新需求：判断属于 Demo 修正、M1 缺口还是 v1 新功能；后者先写 ADR/TASKS。
+7. 若用户提出新需求：判断属于当前版本修正、M1 缺口还是 v1 新功能；后者先写 ADR/TASKS。
 
 ## 13. 会话日志
 
@@ -355,7 +362,7 @@ pnpm demo
 - **下一步**：M1-01 起搭建 workspace。
 - **阻塞**：无。
 
-### 2026-12-06 · ISBN 扫码 Demo 纵切片
+### 2026-12-06 · ISBN 扫码 初始功能纵切片
 
 - **目标**：搭建框架并验证手机扫 ISBN 获取书目信息。
 - **完成**：
@@ -364,7 +371,7 @@ pnpm demo
   - 手机端实时扫码/拍照/手输；管理端占位；HTTPS CA 与 `/setup`。
   - 16 个 Rust 测试、9 个 TS 测试；Playwright 浏览器端到端验证（照片识别路径）。
 - **未完成**：真机摄像头、认证、OpenAPI、seed、CI、完整迁移、`elib-tools`。
-- **新增决策**：ADR-026（豆瓣临时源）、ADR-027（工具链版本）、ADR-028（Demo 安全边界，后续更新为需登录）。
+- **新增决策**：ADR-026（豆瓣回退源）、ADR-027（工具链版本）、ADR-028（本地安全边界，后续更新为需登录）。
 - **下一步**：真机验证 + 书目源决策；然后补 M1。
 - **需要用户确认**：第 10 节 Q1/Q2 优先。
 

@@ -34,7 +34,7 @@ use tracing_subscriber::EnvFilter;
 use crate::config::Config;
 
 #[derive(Parser)]
-#[command(name = "elib-server", about = "Einsteinium Library demo server")]
+#[command(name = "elib-server", about = "Einsteinium Library server")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -285,7 +285,7 @@ fn build_router(config: &Config, state: Arc<ApiState>) -> Router {
             download_file(
                 path,
                 "application/x-x509-ca-cert",
-                "einsteinium-demo-ca.crt",
+                "einsteinium-library-ca.crt",
             )
             .await
         }
@@ -298,7 +298,7 @@ fn build_router(config: &Config, state: Arc<ApiState>) -> Router {
             download_file(
                 path,
                 "application/x-apple-aspen-config",
-                "einsteinium-demo-ca.mobileconfig",
+                "einsteinium-library-ca.mobileconfig",
             )
             .await
         }
@@ -376,7 +376,7 @@ fn build_setup_html(state: &ApiState) -> String {
   <h1>手机扫码 · 连接设置</h1>
   <p>这个页面给手机用。装好证书后，手机浏览器才能调用摄像头实时扫描 ISBN。</p>
   <div class="card">
-    <h2>1. 安装演示证书</h2>
+    <h2>1. 安装本地 CA 证书</h2>
     <p><strong>iOS</strong>：优先下载描述文件，安装后再到 设置 → 通用 → 关于本机 → 证书信任设置 中启用完全信任。</p>
     <p><a class="button" href="/setup/ca.mobileconfig">iOS 安装描述文件</a></p>
     <p><strong>Android / 其他</strong>：下载 CA 证书，在 设置 → 安全 → 加密与凭据 → 安装 CA 证书 中导入。</p>
@@ -404,7 +404,7 @@ async fn open_pool(config: &Config) -> anyhow::Result<sqlx::SqlitePool> {
     std::fs::create_dir_all(&data_dir)
         .with_context(|| format!("创建数据目录 {} 失败", data_dir.display()))?;
 
-    let database_path = data_dir.join("elib-demo.db");
+    let database_path = data_dir.join("elib.db");
     let connect_options = SqliteConnectOptions::new()
         .filename(&database_path)
         .create_if_missing(true)
@@ -502,7 +502,7 @@ fn build_http_client(
 ) -> anyhow::Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .timeout(timeout)
-        .user_agent("einsteinium-library-demo/0.2");
+        .user_agent("einsteinium-library/0.2");
 
     if let Some(raw) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) {
         let proxy = reqwest::Proxy::all(raw)
@@ -527,7 +527,7 @@ fn mask_proxy_url(raw: &str) -> String {
 fn print_banner(config: &Config, mobile_url: &str, setup_url: &str, https_enabled: bool) {
     let admin_url = format!("http://127.0.0.1:{}/", config.server.http_port);
     println!();
-    println!("  Einsteinium Library · ISBN 扫码演示");
+    println!("  Einsteinium Library · 馆藏管理与扫码采编");
     println!("  ------------------------------------------------");
     println!("  管理端:   {admin_url}");
     println!("  手机端:   {mobile_url}");
