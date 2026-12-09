@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "elib-catalog": {
+      "command": "cargo",
+      "args": ["run", "--quiet", "-p", "elib-mcp", "--", "--config", "config.toml"],
+      "cwd": "/Users/ewenlan/Projects/einsteinium-library"
+    }
+  }
+}

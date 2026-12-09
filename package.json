@@ -1,0 +1,25 @@
+{
+  "name": "einsteinium-library",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@11.24.0",
+  "scripts": {
+    "dev": "concurrently -k -n server,mobile,admin -c yellow,cyan,magenta \"pnpm dev:server\" \"pnpm dev:mobile\" \"pnpm dev:admin\"",
+    "dev:server": "cargo run -p elib-server -- serve --config config.toml",
+    "dev:mobile": "pnpm --filter @elib/mobile-web dev",
+    "dev:admin": "pnpm --filter @elib/admin-web dev",
+    "build": "pnpm build:web && cargo build --release -p elib-server && cargo build --release -p elib-mcp",
+    "build:mcp": "cargo build --release -p elib-mcp",
+    "build:web": "pnpm --filter @elib/mobile-web build && pnpm --filter @elib/admin-web build",
+    "demo": "pnpm build:web && cargo run -p elib-server -- serve --config config.toml",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test && cargo test --workspace",
+    "check": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm -r --if-present test",
+    "cert": "./scripts/gen-cert.sh"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "concurrently": "10.1.0",
+    "typescript": "5.9.3"
+  }
+}

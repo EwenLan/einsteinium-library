@@ -1,0 +1,28 @@
+{
+  "name": "@elib/mobile-web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "tsc -p tsconfig.json && vite build",
+    "typecheck": "tsc -p tsconfig.json",
+    "preview": "vite preview --port 5174"
+  },
+  "dependencies": {
+    "@elib/api-client": "workspace:*",
+    "@elib/shared": "workspace:*",
+    "@zxing/browser": "0.2.1",
+    "@zxing/library": "0.23.0",
+    "antd-mobile": "5.43.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.8"
+  }
+}

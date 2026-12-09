@@ -1,1 +1,170 @@
-# einsteinium-library
+# Einsteinium Library
+
+面向小型工作室的自托管图书馆借阅管理系统，目标规模约 5 万册。Rust 后端在管理员 Mac 上单机运行，React + Ant Design 提供桌面管理端，手机浏览器通过局域网扫码完成采编、查询与借还；数据存 SQLite。
+
+> **当前状态（2026-12-09）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
+
+## 快速开始
+
+前置：Rust stable（≥ 1.94）、Node ≥ 22、pnpm ≥ 9。
+
+```bash
+pnpm install
+./scripts/gen-cert.sh      # 生成演示用本地 CA 与 HTTPS 证书
+
+# 首次部署：创建管理员（默认只有 admin 标签，只能管理账号）
+cargo run -p elib-server -- admin create --username admin --display-name 管理员
+
+pnpm demo                  # 构建两个前端并启动 Rust 服务
+```
+
+已有管理员忘记密码：
+
+```bash
+cargo run -p elib-server -- admin reset-password --username admin
+```
+
+服务默认读取启动目录 `config.toml`：
+
+- Provider：`google_books` → `open_library` → `douban`；
+- Google Books / Open Library 走 `[metadata].proxy_url`，豆瓣直连；
+- `[server].cookie_secure` 默认 `false`（Demo 同时提供 HTTP 管理端）；只走 HTTPS 时建议 `true`。
+
+启动后：
+
+- 管理端：`http://127.0.0.1:8787/`
+- 手机端：`https://<局域网IP>:8443/m/`
+- 手机证书设置页：`http://<局域网IP>:8787/setup`
+
+登录页和顶栏「手机端」按钮会显示手机端二维码；手机与 Mac 连同一 Wi-Fi 扫码即可打开扫码页。
+
+## 权限标签（一个账号可多个）
+
+一个账号通过 `user_tags` 拥有多个权限标签，权限取并集：
+
+| 标签 | 权限 |
+| --- | --- |
+| 系统管理员 `admin` | **仅账号管理**：新建/编辑/删除账号、重置密码、修改标签 |
+| 图书馆员 `librarian` | 图书采编、增加/减少馆藏、下架、编辑书目信息、Excel 导出、查询 |
+| 图书管理员 `book_manager` | 借出、归还、保留、释放保留、Excel 导出、查询 |
+| 读者 `reader` | 只查询书目、类型标签与馆藏状态 |
+
+- 一个账号可以同时勾选多个标签，例如 `librarian + book_manager` 同时拥有采编和流通权限。
+- 系统管理员标签本身**不包含**查询/采编/借还；需要时额外勾选 `reader`/`librarian`/`book_manager`。
+- 纯 `admin` 账号登录桌面端只显示「账号管理」；手机端提示需使用桌面端。
+- 修改账号标签会吊销该账号会话，需要重新登录。
+
+## 主要能力
+
+### 书目与类型标签
+
+- 书目字段：题名、副题名、作者、出版社、出版年、页数、价格、简介、封面、类型标签。
+- 类型标签如 `科幻`、`冒险`、`数学`、`编程`；图书馆员可在「编辑」中维护。
+- 搜索框支持书名/作者/ISBN/出版社/标签；顶部还可按类型标签精确筛选。
+- Excel 导出包含类型标签列。
+
+### 采编 / 馆藏
+
+- 新 ISBN 扫码自动录入 1 册。
+- 重复 ISBN 先显示馆藏/可借/借出/保留，确认后才 `馆藏 +1` 或 `馆藏 -1`。
+- 减册只减可借册；有借出/保留时为 0，不能减到 0（最后一册走下架）。
+- 图书馆员可编辑题名、简介、作者、出版社、年份、页数、价格、标签。
+
+### 流通 / 导出 / 实时提醒
+
+- 图书管理员可借出、归还、保留、释放；手机端同样支持。
+- 图书馆员和图书管理员可「导出 Excel」，导出全部 active 馆藏书目。
+- 桌面采编/流通页每 3 秒轮询，手机新增书目/调整馆藏后显示「实时动态」。
+
+### MCP / Harness Skill
+
+独立的 `elib-mcp` stdio server 只暴露：
+
+- `search_books`
+- `get_book`
+- `create_book_from_isbn`
+- `add_book_copies`
+- `update_book`
+- `list_tags`
+
+**没有**账号管理、借出、归还、保留工具。Harness 通过 MCP 只能查询/采编/编辑书目。
+
+```bash
+cargo build -p elib-mcp
+# MCP client 配置见 mcp.example.json；Skill 见 skills/elib-catalog/SKILL.md
+```
+
+## 已实现（Demo）
+
+| 模块 | 状态 |
+| --- | --- |
+| Rust workspace：domain / app / infra / api / server / mcp | ✅ |
+| SQLite：books / user_tags / book_tags / users / sessions / loans / reservations | ✅ |
+| ISBN-10/13 校验、EAN 附加码提取、扫码器只取 EAN-13 | ✅ |
+| Provider 链、代理、缓存、封面 | ✅ |
+| 多权限标签 + 服务端 403 | ✅ |
+| 账号管理（多标签创建/编辑/重置密码/软删除） | ✅ |
+| 馆藏计数 + 触发器；借还/保留/释放 | ✅ |
+| 书目类型标签、标签搜索、图书馆员编辑书目 | ✅ |
+| Excel 全量导出 | ✅ |
+| 登录页/顶栏手机端二维码 | ✅ |
+| 桌面 3 秒实时动态 | ✅ |
+| MCP stdio server + Harness SKILL | ✅ |
+| 副本/馆藏码/位置、续借、盘点、标签打印、批量导入、审计写入、OpenAPI | ⬜ |
+
+## 目录
+
+```text
+crates/
+  domain/       ISBN、书目/馆藏计数/标签、用户标签、借阅、保留模型（无 I/O）
+  app/          采编/认证/借阅/保留/Excel 用例 + 端口
+  infra/        SQLite 仓储、Provider、封面抓取、Argon2
+  api/          axum 路由、标签权限提取器、problem+json
+  server/       配置、TLS、静态资源、CLI
+  mcp/          只读/采编/编辑的 stdio MCP server
+apps/
+  mobile-web/   手机扫码采编/流通/查询
+  admin-web/    桌面账号/采编/流通/导出/二维码
+packages/
+  shared/       ISBN 校验/附加码提取
+  api-client/   类型化 API 客户端
+skills/elib-catalog/SKILL.md   Harness Skill
+mcp.example.json               MCP 注册示例
+migrations/                    sqlx 迁移
+scripts/                       证书脚本
+config.toml                    启动目录配置
+```
+
+## 验证
+
+```bash
+cargo test --workspace        # 28 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、MCP 工具边界
+pnpm typecheck                # 两个 app + 两个 package
+pnpm --filter @elib/shared test
+```
+
+已验证：多标签并集权限、admin-only 账号仅账号管理、图书采编/编辑/标签搜索、Excel 导出、扫码附加码与二维码过滤、手机端经理借还/保留、桌面实时动态、二维码、MCP 搜索/编辑。真实手机摄像头仍需按上面的步骤实测。
+
+## 重要说明
+
+- 豆瓣接口只用于 Demo，生产需替换为授权书目源（ADR-026）。
+- **Google Books 当前 429 的原因**：代理能正常访问 Google（`google.com` 200），但 `books.googleapis.com` 返回 `RESOURCE_EXHAUSTED`/429，响应明确写着 `Quota exceeded ... 'Queries per day' ... consumer 'project_number:624717413613'`，且 `quota_limit_value: "0"`。代码和配置中没有 API key；匿名/无项目配额的请求会落到一个默认项目上，无法使用 Books API 配额。直连 Google 在当前网络会超时，所以代理本身不是根因。
+- **解决方式**：在 Google Cloud 创建项目 → 启用 Books API → 创建 API key（限制到 Books API）→ 配置 `[metadata].google_api_key`，或设置环境变量 `GOOGLE_BOOKS_API_KEY`。Books API 默认配额有限，5 万册全量补全仍需配额评估/批量策略。
+- 在拿到 key 前，系统按 Google → Open Library → 豆瓣回退；目前实际以 Open Library/豆瓣为主。
+- 馆藏用书目计数表达多册，尚未建 `items` 副本/馆藏码/位置。
+- 实时刷新是 3 秒轮询，不是 SSE/WebSocket。
+- MCP 是本地 stdio 可信进程，不要暴露到网络；它没有账号/借还/保留工具。
+- 服务监听 `0.0.0.0` 仅为手机访问；只用于可信局域网，禁止映射到公网。
+- 证书、数据库、`node_modules`、`target` 均不提交；数据在 `data/`，证书在 `certs/`。
+
+## 文档
+
+| 文件 | 内容 |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | 工程契约：技术栈、分层、命令、测试、安全、DoD |
+| [DESIGN.md](DESIGN.md) | 系统结构、标签数据模型/权限、流程、API、HTTPS、性能 |
+| [DECISION.md](DECISION.md) | ADR（标签权限、书目标签、导出、二维码、MCP） |
+| [TASKS.md](TASKS.md) | M0–M10、Demo 纵切片、Backlog |
+| [HANDOFF.md](HANDOFF.md) | 会话上下文、验证记录、下一步、待确认问题 |
+| [skills/elib-catalog/SKILL.md](skills/elib-catalog/SKILL.md) | Harness MCP Skill |
+| [mcp.example.json](mcp.example.json) | MCP 注册示例 |

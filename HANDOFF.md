@@ -1,0 +1,489 @@
+# HANDOFF.md — 会话交接与上下文
+
+> 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
+> 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
+> 最后更新：2026-12-09 23:20（Asia/Shanghai）
+
+## 1. 当前状态一句话
+
+**多标签权限馆藏 Demo 已可运行**：一个账号可组合 admin/librarian/book_manager/reader 标签，权限取并集；admin 仅账号管理，librarian 采编/编辑/导出，book_manager 借还/保留/导出，reader 只查询。书目有类型标签、四项馆藏计数、可编辑元数据；桌面 3 秒实时动态、Excel 导出、登录页二维码；独立 `elib-mcp` 仅暴露书目工具。副本/馆藏码/位置、盘点、批量导入、审计写入仍未实现。
+
+## 2. 本会话做了什么
+
+### 2.1 需求与文档（第一段）
+
+- 两轮需求访谈，确认部署、扫码、v1 范围、存量数据、元数据、权限、借阅规则与平台。
+- 建立 `AGENTS.md`、`DESIGN.md`、`DECISION.md`、`TASKS.md`、`HANDOFF.md`。
+
+### 2.2 Demo 纵切片（第二段）
+
+- 建立 Cargo workspace：`elib-domain` / `elib-app` / `elib-infra` / `elib-api` / `elib-server`。
+- 建立 pnpm workspace：`@elib/mobile-web`、`@elib/admin-web`、`@elib/shared`、`@elib/api-client`。
+- 实现 ISBN 校验（Rust + TS，规则一致）、SQLite 书目缓存、Provider 链（豆瓣 / Google Books / Open Library）、封面代理。
+- 实现 axum API：`/api/v1/health`、`/api/v1/metadata/isbn/{isbn}`、`/api/v1/covers/{isbn}`、problem+json。
+- 实现手机端：ZXing 实时扫码、拍照识别、手工输入、加载/空/错误三态、封面与简介展示。
+- 实现管理端占位页：健康状态、手机入口、证书指引。
+- 实现 HTTPS：本地 CA + 服务器证书脚本、`/setup` 手机安装页、iOS `.mobileconfig` 与 `/setup/ca.crt` 下载。
+- 未提交 git；当时未实现认证、OpenAPI、seed、CI、`elib-tools`（认证已在第四段实现）。
+
+### 2.3 第三段：代理 + 扫码录入（2026-12-07）
+
+- 配置改为读取**启动目录**的 `config.toml`；`--config` 可覆盖。
+- Provider 优先级改为 Google Books → Open Library → 豆瓣；Google/OL 使用 `[metadata].proxy_url`（当前 `http://192.168.1.25:7890`），豆瓣直连。
+- 新增 `books` 表（UUIDv7、ISBN 唯一）、`SqliteBookRepository`、`CatalogService`。
+- 新增 `POST /api/v1/books/from-isbn`（新 201 / 已存在 200、幂等）与 `GET /api/v1/books`。
+- 手机结果页增加“录入馆藏”，显示“已录入馆藏 / 书目已存在”；管理端增加“最近录入书目”。
+- 自定义 inline flash 替代 antd-mobile Toast（React 19 下 Toast 触发 `g is not a function`）。
+- 刷新证书以匹配当前 LAN IP 192.168.1.29。
+
+### 2.4 第四段：认证、角色与借还（2026-12-07）
+
+- 新增 `users` / `sessions` / `loans` / `audit_logs` 迁移；`users` 含 admin/librarian 角色与 disabled 状态。
+- Argon2id（m=19 MiB, t=2, p=1）+ 随机盐；会话 token 只存 SHA-256；Cookie HttpOnly/SameSite=Lax；CSRF + Origin 校验；登录失败 5 次锁定 15 分钟。
+- 新增 `admin create` / `admin reset-password` CLI；管理员在管理端创建/编辑/重置密码/软删除馆员。
+- 管理端重写为登录 + 角色视图：管理员「馆员账号 / 图书流通」，馆员仅「图书流通」。
+- 馆员书目搜索、借出（30 天）、归还；同一书目 active 借阅唯一，重复借出 409。
+- 手机端增加登录/登出，录入接口改为需要会话。
+- 管理员/馆员 E2E：管理员登录 → 创建/编辑馆员 → 馆员登录 → 搜索 → 借出 → 归还 → 管理员删除；手机登录 → 录入；全部通过。
+
+### 2.5 第五段：修复“扫码后未入库”（2026-12-09）
+
+- 现场日志：ISBN 查询成功（如 `9781492635123`），但没有任何 `POST /api/v1/books/from-isbn` 请求。
+- 根因：早期流程要求扫码后**再点一次“录入馆藏”**，实际使用时被忽略；不是数据库或接口故障。
+- 修复：摄像头/拍照识别成功后**自动录入**；手工输入仍保留确认按钮；已存在 ISBN 显示“馆藏中已有此书”，不新增重复记录。
+- 自动录入失败时保留结果页与“录入馆藏”重试按钮，并显示失败原因。
+- 验证：生成新的 EAN-13（`9787111213826`）→ 拍照识别 → 自动 `POST` 返回 201 → SQLite 出现记录；手工输入仍按确认录入。
+- 新增决策：ADR-034。
+
+### 2.6 第六段：修复“跨站请求被拒绝”（2026-12-09）
+
+- 现象：手机扫码自动录入时返回 403 `AUTH_CSRF_INVALID`，提示“跨站请求被拒绝”。
+- 根因：Origin 校验做的是大小写敏感的整串比较；手机用 `.local`、大小写混写或代理改写 Host 时会被误判为跨站。
+- 修复：只比较主机名（忽略大小写、端口、末尾点），并允许回环地址与配置的局域网主机名；CSRF token 仍是主防线。不匹配时写 warning 日志（含 origin/host）便于排查。
+- 验证：`.local` 大小写互换 200；`localhost`/`127.0.0.1` 混用 200；真实跨站 `evil.example` 仍 403；24 个 Rust 测试通过。
+- 新增决策：ADR-035。
+
+### 2.7 第七段：馆藏计数、四角色与实时提醒（2026-12-09）
+
+- 新增 `migrations/0004_roles.sql`：重建 `users`，角色扩为 admin/librarian/book_manager/reader。
+- 新增 `migrations/0005_holdings_reservations.sql`：
+  - `books` 增加 `status/total_copies/borrowed_copies/available_copies/reserved_copies`；
+  - 新增 `reservations` 表；
+  - 借出/归还、保留/释放触发器维护计数，`INVALID_HOLDINGS` 拒绝负可借；
+  - 移除“一本书只能一条 active 借阅”的唯一索引，支持多册。
+- 服务端新增 `CanAcquire` / `CanManageLoans` 提取器；账号 API 支持四角色；书目 API 支持 `add_copy`、增藏、下架；借阅 API 支持多册；新增保留 API。
+- 手机端：新 ISBN 扫码自动录入；重复 ISBN 显示馆藏/可借/借出/保留四项，确认后才 +1；读者/图书管理员只查询。
+- 桌面端：账号管理支持角色；采编/流通页显示计数、增藏/下架、借出/归还/保留/释放；3 秒轮询“实时动态”提示新增书目/馆藏变化。
+- 验证：26 Rust 测试、6 TS 测试、typecheck/build；四角色、多册借还、保留/释放、重复 ISBN、桌面实时事件、手机重复确认均通过浏览器/接口验证。
+- 新增决策：ADR-036（馆藏计数）、ADR-037（四角色）、ADR-038（3 秒轮询）。
+
+### 2.8 第八段：手机端图书管理员流通（2026-12-09）
+
+- 手机端图书管理员登录后，扫码/手输 ISBN 查询元数据与四项计数。
+- 结果卡新增“流通操作”：可借时“借出/保留”，当前借出逐条“归还”，当前保留逐条“释放”。
+- 操作后重新拉取书目，计数与借出/保留明细立即刷新；图书管理员无采编/增藏按钮。
+- 服务端仍由 `CanManageLoans` 兜底，图书馆员/读者越权 403。
+- 验证：手机端 `manager1` 借出→归还→保留→释放，计数从 `2/2/0/0` 依次变化，无 pageerror。
+
+### 2.9 第九段：馆藏 -1 与二次确认（2026-12-09）
+
+- 新增 `DELETE /api/v1/books/{id}/copies`：减少 1 册可借馆藏；只剩 1 册返回 `LAST_COPY`，可借为 0 返回 `NO_AVAILABLE_COPY`。
+- 桌面采编表格同时显示“馆藏 +1 / 馆藏 -1”；点击先弹确认框（显示操作后馆藏/可借），确认后才执行；最后一册减册按钮禁用并提示下架。
+- 手机重复 ISBN 也改为“馆藏 +1 / 馆藏 -1”，同样二次确认；非法减册显示警告且确认禁用。
+- 验证：桌面 +1 取消不改变、确认变 2；-1 确认变 1；最后一册确认禁用。手机 counts 1→2→1，最后一册确认禁用。无 pageerror。
+
+### 2.10 第十段：扫码黑屏修复（2026-12-09）
+
+- 现象：扫描 9787115596024 后扫码页变黑、无结果。服务端日志显示书目查询成功，所以不是元数据/数据库问题。
+- 根因：识别回调里先 `callbackControls.stop()` 再触发页面切换；查询/渲染稍慢时停留在已停流的黑色取景框。另：非 ISBN 条码只提示、不退出扫码页，错误提示又不在扫码页渲染。
+- 修复：
+  - 识别成功不再主动 stop 摄像头，由结果页卸载清理停止；
+  - 非 ISBN 立即回到查询首页并显示错误；
+  - 摄像头启动显示加载层，8 秒无画面降级；
+  - 拍照解码 8 秒超时并在扫码页显示错误；
+  - 识别结果查询期间保持取景，不黑屏。
+- 验证：真实 ISBN 9787115596024 通过拍照/模拟摄像头识别并显示《概率导论》；非 ISBN EAN 返回首页提示；无 pageerror。
+
+### 2.11 第十一段：扫码附加码 ISBN 提取（2026-12-09）
+
+- 现象：扫描 9787115596024 的图书条码提示“ISBN 长度必须为 10 或 13 位数字”。
+- 根因：图书条码常为 EAN-13 + 5 位附加码（价格码），扫码串长度 18；原规范化只接受恰好 10/13 位。
+- 修复：TS/Rust 规范化在长串中搜索校验通过的 13 位主 ISBN（978/979），再尝试 10 位；忽略附加码、`ISBN` 文本和前后噪声。
+- 验证：`978711559602490000`、`9787115596024 90000` 均归一为 `9787115596024`；后端 from-isbn 返回已有书目；非法长串仍 422。
+- 新增决策：ADR-040。
+
+### 2.12 第十二段：二维码误识别修复（2026-12-09）
+
+- 用户提供实拍 HEIC（IMG_3262.HEIC）：书封同时有微信群 QR 和 ISBN EAN-13。
+- Vision/ZXing 解码确认：EAN-13=`9787115596024`，QR=`http://weixin.qq.com/q/02t8ygI_BldwC10000M03C`。
+- 根因：扫码器同时启用 QR 和 EAN-13，ZXing 先解出 QR URL，再被 ISBN 规范化逻辑拒绝。
+- 修复：ISBN 扫描器 hints 只保留 EAN-13；识别回调再用 `containsIsbn` 过滤，QR/URL 不进入 ISBN 流程。
+- 验证：同一 HEIC 转 PNG 后，整图与裁切图都识别为《概率导论》，不再出现长度错误；无 pageerror。
+- 新增决策：ADR-041。
+
+### 2.13 第十三段：标签权限、导出、二维码、MCP（2026-12-09）
+
+- 新增 `0006_user_tags.sql`：多权限标签，现有 role 回填；admin 仅账号管理。
+- 新增 `0007_book_tags.sql`：书目类型标签；`GET /books?tag=` 与 `q` 标签搜索；`PATCH /books/{id}` 编辑。
+- 账号 API/UI 支持多标签创建/编辑；纯 admin 只能账号管理；多标签账号权限并集。
+- 新增 Excel 导出 `GET /books/export.xlsx`（librarian/book_manager），前端下载按钮；含四项计数与标签。
+- 登录页/顶栏显示手机端二维码（`qrcode.react`，目标为 health.lan_url）。
+- 新增 `crates/mcp` stdio MCP server：`search_books/get_book/create_book_from_isbn/add_book_copies/update_book/list_tags`；无账号/借还/保留工具。
+- 新增 `skills/elib-catalog/SKILL.md` 与 `mcp.example.json`；Harness 可通过 MCP 采编/编辑，但不能越权。
+- 验证：多标签账号 API/UI、admin-only 仅账号管理、标签筛选/编辑、Excel 下载、二维码、MCP 初始化/工具列表/搜索/更新、无 pageerror。
+
+### 2.14 第十四段：Google Books 429 诊断（2026-12-10）
+
+- 代理到 `google.com` 200、Open Library 302，说明代理/网络通。
+- `books.googleapis.com` 返回 429，body 为 `Quota exceeded ... 'Queries per day' ... consumer 'project_number:624717413613'`，`quota_limit_value: "0"`。
+- 代码/配置无 API key；无 key 的匿名请求使用无配额默认项目，无法使用 Books API。直连 Google 20s 超时，代理是必要但不充分条件。
+- 已增加可选 `[metadata].google_api_key` / `GOOGLE_BOOKS_API_KEY` 支持；未配置时保持 Google → Open Library → 豆瓣回退。
+- 无法在没有用户 key 的情况下验证 Google 正向命中；需要启用 Books API 并创建受限 key。
+
+### 2.15 第十五段：Git 提交与推送纪律（2026-12-10）
+
+- 用户要求：每完成一项工作后及时提交 git 并推送到远端。
+- 已写入 `AGENTS.md` 第 15 节：完成工作 → 全量检查 → 只暂存相关文件 → Conventional Commit → `git push origin <当前分支>`。
+- 禁止把 `data/`、`certs/`、`.env`、密钥、依赖/构建产物加入提交。
+- 本次已将标签权限、导出、二维码、MCP、扫码修复等全部变更提交并推送。
+
+## 3. 需求结论（已确认）
+
+| 维度 | 结论 |
+| --- | --- |
+| 部署 | 单机自包含：Rust 后端跑在管理员 Mac；管理端浏览器开 localhost；手机同一 Wi-Fi 访问 |
+| 平台 | macOS 优先（本机 macOS 15.7.9，x86_64）；代码保持跨平台 |
+| 前端 | TypeScript + React + Ant Design（桌面）；手机端 antd-mobile |
+| 扫码 | ISBN/EAN-13 用于**书目录入与搜索**；自编二维码（馆藏码）用于**借还/盘点/标签** |
+| v1 范围 | 书目/馆藏、借阅人档案（馆员代管）、借出/归还/续借、盘点（桌面）、标签打印、ISBN 批量导入、书目补全、三角色账号、审计、设置 |
+| v1 不做 | 读者账号/自助、预约、罚款、通知、报表模块、手机盘点、热敏标签机、Tauri、多分馆、MARC、OCR、i18n、离线 |
+| 存量数据 | 约 5 万条，**只有 ISBN 一列，复本数未知** |
+| 元数据 | 按 ISBN 在线查询；优先级 Google Books → Open Library → 豆瓣；前两者走代理，豆瓣直连 |
+| 权限 | 多管理员 + 角色：admin / librarian / book_manager / reader |
+| 借阅规则 | 按借阅人类型配置借期与上限；逾期仅系统内提醒/导出，不计罚款 |
+| 交付方式 | 桌面网页 + 移动网页；手机实时扫码走 HTTPS，HTTP 下拍照兜底 |
+| 标签 | A4 不干胶网格，浏览器打印/存 PDF |
+
+## 4. 关键决策（详见 DECISION.md）
+
+| 主题 | 决策 | ADR |
+| --- | --- | --- |
+| 数据库 | SQLite（WAL、bundled），不引入外部 DB | 003 |
+| 后端 | Rust + axum + sqlx + utoipa（OpenAPI 待实现） | 004/005 |
+| 认证 | 服务端会话 + HttpOnly Cookie + CSRF，不用 JWT（已实现 Demo） | 006/031 |
+| 馆藏码 | `EIN-` + 8 位序号 + 2 位 MOD 97-10 校验；QR `ELIB1:I:` | 007 |
+| 扫码分工 | ISBN 管书目，馆藏码管流通 | 008 |
+| 手机 | HTTPS 自签实时扫码 + 拍照/手输兜底 | 009 |
+| 标签 | 浏览器打印，服务端只出数据 | 010 |
+| 补全 | Provider 可插拔 + 缓存 + 异步 Job（未实现 Job） | 011 |
+| 借阅人 | v1 馆员代管，读者账号延后 | 012 |
+| 盘点 | 会话快照对账，不自动改状态 | 014 |
+| 审计 | 同事务、append-only（未实现） | 015 |
+| 时间/ID | UTC + Asia/Shanghai；UUIDv7 + 独立业务码（未实现） | 017/018 |
+| 契约 | OpenAPI 生成 TS 客户端（Demo 用手写客户端） | 019 |
+| 导入 | 每 ISBN 默认 1 册，重复行只报告 | 021 |
+| 逾期 | 查询派生，不落库 | 025 |
+| **Demo 书目源** | **豆瓣移动端接口，仅演示；生产前替换/授权** | **026** |
+| **Demo 工具链** | **React 19 + AntD 6 + Vite 7 + sqlx 0.9** | **027** |
+| **Demo 安全** | **Argon2id + 会话 + CSRF；仅可信局域网，禁止公网映射** | **028/031** |
+
+## 5. 仓库状态
+
+```text
+/Users/ewenlan/Projects/einsteinium-library
+├── AGENTS.md  DESIGN.md  DECISION.md  TASKS.md  HANDOFF.md  README.md
+├── Cargo.toml  rust-toolchain.toml  package.json  pnpm-workspace.yaml
+├── tsconfig.base.json  pnpm-lock.yaml
+├── crates/{domain,app,infra,api,server}
+├── apps/{mobile-web,admin-web}
+├── packages/{shared,api-client}
+├── migrations/0001_metadata_cache.sql  0002_books.sql
+├── config.toml
+├── scripts/gen-cert.sh
+├── certs/   (gitignored：CA、服务器证书、私钥)
+├── data/    (gitignored：elib-demo.db)
+└── target/  node_modules/  .cargo-home/  .pnpm-store/  (gitignored)
+```
+
+- 分支 `main`，初始 commit `cd8d9eb`；本轮改动**均未提交**。
+- Demo 服务可能仍在后台运行（8787/8443）；如端口占用，先停止旧进程再 `pnpm demo`。
+- `certs/` 与 `data/` 是本机生成物，不随仓库分发。
+
+## 6. 本机环境（已核实）
+
+| 项 | 值 |
+| --- | --- |
+| OS | macOS 15.7.9 (24G830)，x86_64 |
+| Rust | 1.94.1；edition 2024；`rust-toolchain.toml` 固定 stable |
+| Node / pnpm | v24.14.1 / 11.24.0 |
+| 后端依赖 | axum 0.8.9、axum-server 0.9.2（rustls-ring）、sqlx 0.9.1、reqwest 0.13.5（native-tls 出站） |
+| 前端依赖 | React 19.3.1、Ant Design 6.7.2、antd-mobile 5.43.0、Vite 7.3.8、TS 5.9.3、ZXing browser 0.2.1 / library 0.23.0 |
+| 数据目录 | `data/elib-demo.db`（metadata_cache / books / user_tags / book_tags / users / sessions / loans / reservations / audit_logs） |
+| 证书 | `certs/demo-ca.crt`、`certs/demo-cert.pem`、`certs/demo-key.pem` |
+| 局域网 IP | 192.168.1.29（生成证书时；变化后需重跑 `./scripts/gen-cert.sh`） |
+
+> 本机 cargo 默认会写 `~/.cargo`，当前沙箱下不可写，因此构建时使用了工作区内 `CARGO_HOME=$PWD/.cargo-home`。普通开发机直接 `cargo` 即可。
+
+## 7. Demo 运行与验证
+
+### 7.1 运行
+
+```bash
+pnpm install
+./scripts/gen-cert.sh
+cargo run -p elib-server -- admin create --username admin --display-name 管理员
+pnpm demo
+```
+
+已有管理员忘记密码：`cargo run -p elib-server -- admin reset-password --username admin`。
+
+> 本机数据库已创建管理员 `admin` 与测试馆员 `librarian1`；初始密码只在本轮交付消息中给出，不在仓库文档中记录。可用上面的 `reset-password` 命令重置。
+
+- 管理端：`http://127.0.0.1:8787/`
+- 手机端：`https://192.168.1.29:8443/m/`
+- 证书安装：`http://192.168.1.29:8787/setup`（iOS 用 `/setup/ca.mobileconfig`，Android 用 `/setup/ca.crt`；mobileconfig 已用 `plutil -lint` 校验）
+- 配置：启动目录 `config.toml`；代理 `http://192.168.1.25:7890`
+
+### 7.2 已验证
+
+- `cargo test --workspace`：**28 passed**（domain 9、app 6、infra 10、api 2、mcp 1）。
+- `pnpm typecheck`：4 个项目通过。
+- `pnpm build:web`：mobile 约 216 KB gzip、admin 约 350 KB gzip（有 >500 KB chunk 警告，未拆包）。
+- `pnpm check`：fmt、clippy、28 个 Rust 测试、typecheck、9 个 TS 测试全部通过。
+- API：
+  - `9780131103627` 走代理：Google 429 → Open Library 命中，source=open_library；
+  - `9780132350884` / `9787115428028` 回退豆瓣，source=douban；
+  - 第二次查询 `cached=true`；
+  - `POST /books/from-isbn` 新 ISBN 返回 201，重复返回 200 且不覆盖；
+  - `GET /books` 需要登录；未登录 401；
+  - 管理员登录 200；馆员创建 201；馆员访问 `/users` 403；
+  - 借出 201；重复借出 409；归还 200；归还后可借；
+  - 重置密码后旧密码 401、新密码 200；删除后登录 401；数据库密码哈希为 `$argon2id$v=19$m=19456,t=2,p=1...`；
+  - 封面代理返回 `image/jpeg`；无效 ISBN 422；HTTPS CA 校验 200。
+- 浏览器（Playwright + Chromium，未提交脚本）：
+  - 管理员登录 → 创建馆员 librarian2 → 编辑显示名 → 退出；
+  - 馆员 librarian2 登录 → 不显示“馆员账号”Tab → 搜索 Clean Code → 借出给“测试读者” → 归还；
+  - 管理员登录 → 删除 librarian2 → 列表不再出现；
+  - 手机端登录 librarian1 → 手工录入 Python编程 → 退出；
+  - 扫描新 EAN-13 → **自动 POST 201** → SQLite 出现记录 → 显示“已录入馆藏”；
+  - 全程无 pageerror（初始 `/auth/me` 的 401 会在浏览器网络面板产生一条预期错误）。
+
+### 7.3 未验证
+
+- **没有用真实手机摄像头实测**（当前环境没有手机）。浏览器里的“拍照识别”路径已端到端通过；实时取景使用同一 ZXing 解码器，但 iOS/Android 权限、对焦、浏览器差异必须由你实测。
+- 用 Chromium `--use-file-for-fake-video-capture` 尝试模拟摄像头未产生视频帧，因此不能作为实时扫码的证据。
+- Google Books 通过代理返回 429（共享配额耗尽），未能验证“Google 命中”的正向路径；Open Library 已通过代理真实验证。
+- Open Library 存在脏数据；已加“无作者则拒绝”的质量门槛，但无法保证所有记录干净。
+
+## 8. 已知偏离与限制
+
+1. **豆瓣接口**：未公开、无 SLA、可能限流/变更；只用于 Demo，不能直接作为生产源（ADR-026）。
+2. **认证已实现，但仍是 Demo 级**：`cookie_secure=false` 以兼容 HTTP 管理端；只走 HTTPS 时应改 true；登录限流是进程内状态；无审计日志写入、无会话清理任务。
+3. **目录未完全按目标**：缺 `elib-tools`、OpenAPI、完整迁移、seed、CI；`api-client` 是手写类型而非生成。
+4. **版本前移**：AntD 6、sqlx 0.9、Vite 7；已同步 AGENTS/DECISION。
+5. **Google 配额**：共享代理的 Google Books 配额已耗尽（429）；若需要 Google 正向命中，需配置带 API key 的配额或等待配额恢复。
+6. **封面缓存**：进程内 `HashMap` 最多 100 张，重启清空；生产应改持久化。
+7. **无负缓存**：查不到的书目不会缓存，重复查询会再次请求上游。
+8. **HTTPS 证书**：自签 CA，仅本机演示；IP 变化只需重跑证书脚本（复用 CA），重启服务；iOS 需手动信任。
+9. **前端包体**：两个 app 都有 >500 KB chunk 警告；后续做路由/依赖拆包。
+10. **无 lint 配置**：ESLint/Prettier 尚未接入；当前只做 `tsc` 与 Rust clippy。
+11. **借阅/馆藏粒度**：用书目四项计数表达多册；没有 `items` 副本、位置、馆藏码；借阅人/保留人暂存姓名文本。
+12. **误扫无法撤销**：扫码即录入后，误扫会生成书目；图书馆员可在桌面端“下架”软删除，有在借/保留时不能下架。
+13. **馆藏用计数表达**：没有 `items` 具体副本/馆藏码/位置；同一书目多册无法区分哪一册在借。
+14. **实时提醒是轮询**：桌面端每 3 秒拉一次书目，最多 100 条；不是 SSE/WebSocket。
+15. **管理员是超级权限**：系统管理员也能采编/流通，便于单账号运维；若要严格职责分离，需移除其业务权限。
+16. **删除是软删除**：`users.status=disabled`，用户名仍占用，不能立即复用。
+17. **标签是自由文本**：书目标签可能出现同义词；暂无标签字典/合并。
+18. **MCP 无鉴权**：本地 stdio 可信进程；不要把 MCP 暴露到网络，数据库文件权限仍需保护。
+19. **Excel 全量在内存生成**：5 万行导出需关注内存。
+20. **未提交**：所有改动都在工作区，未 commit/push。
+
+## 9. 下一步（按顺序）
+
+1. **四角色验收**：用真实浏览器分别登录 admin/librarian/book_manager/reader，走采编、借还/保留、查询。
+2. **真机验证（D-10）**：手机安装证书，打开 `/m/`，测实时扫码与拍照识别；记录机型/系统。
+3. **Google 配额（Q2）**：确认是否提供 Google Books API key/独立配额；否则 Google 会持续 429。
+4. **M2 收尾**：审计日志写入、会话清理、`cookie_secure=true` 的生产配置；可选：首次登录强制改密。
+5. **M3 副本/位置**：把 `loans.book_id` 迁到 `items`，补馆藏码、位置、状态、标签。
+6. **M1**：`elib-tools`、OpenAPI + 生成客户端、seed 5 万、CI、request_id/CSP。
+
+## 10. 待确认问题
+
+| # | 问题 | 当前默认 | 影响 |
+| --- | --- | --- | --- |
+| Q1 | 真机实时扫码是否成功？机型/系统？ | 未测 | D-10 出口 |
+| Q2 | 是否提供 Google Books API key/独立配额？ | 暂无，Google 当前 429 | 书目主源可用性 |
+| Q2b | 豆瓣能否作为长期源？是否接受付费 API/提供元数据表格？ | 仅 Demo | 生产书目质量与合规 |
+| Q3 | 标签纸规格与打印机型号 | A4 64×34 mm，3×8 | M8 |
+| Q4 | 借阅参数（类型、借期、上限、续借） | 正式 30/5/1×14；实习 14/3/1×7；访客 7/1/0 | M4/M9 |
+| Q5 | 5 万条 ISBN 清单真实格式 | 单列，复本未知 | M6 |
+| Q6 | 手机是否接受安装自签 CA | 接受；否则全程拍照 | M5 |
+| Q7 | 数据目录/备份落点 | Demo 在 `data/`；生产建议外置盘/NAS | M9 |
+| Q8 | 是否需要开机自启 | 先手动 | M10 |
+| Q9 | 馆员人数/角色分配 | 1 admin + 1–2 librarian | M2 |
+| Q10 | 中图法/索书号是否需要 | 自由文本 | M3 |
+| Q11 | 管理员常用浏览器 | Safari + Chrome | M10 |
+| Q12 | 误扫是否需要“撤销上次录入”/书目软删除 | 暂不提供，后续补 | M3 |
+
+## 11. 风险提醒
+
+1. **豆瓣源不可依赖**：随时可能 429/变更；Demo 成功不代表生产可用。
+2. **认证是 Demo 级 + 0.0.0.0**：`cookie_secure=false`、限流在进程内；同一 Wi-Fi 下应视为可信网络，不要连公共 Wi-Fi 演示。
+3. **证书摩擦**：iOS 安装/信任步骤较多；拍照兜底必须保留。
+4. **真机浏览器差异**：iOS Safari 的 `getUserMedia`、自动播放、权限提示与 Chromium 不同，必须真机测。
+5. **补全期望**：5 万条全量在线补全不现实，仍按 ADR-011 作为慢任务设计。
+6. **数据安全**：Demo 已有 users/loans 等业务数据，但没有备份任务；进入真实数据前必须做备份与恢复演练。
+
+## 12. 恢复会话步骤
+
+1. 读 `AGENTS.md` 第 3、4、8、15 节。
+2. 读 `DESIGN.md` 第 5–10 节（领域/数据/流程/算法/API）。
+3. 读 `TASKS.md`：Demo 纵切片与 M1 的 DOING 项。
+4. 读本文件第 7–10 节。
+5. `git status` + `git log --oneline -5`；确认哪些改动未提交。
+6. 先跑 `cargo test --workspace` 与 `pnpm typecheck`，再决定是否启动服务。
+7. 若用户提出新需求：判断属于 Demo 修正、M1 缺口还是 v1 新功能；后者先写 ADR/TASKS。
+
+## 13. 会话日志
+
+### 2026-12-06 · 需求访谈与文档基线
+
+- **目标**：通过提问明确需求，建立五份工程文档。
+- **完成**：两轮访谈；五份文档；25 条 ADR；M0–M10 任务与 Backlog。
+- **未做**：代码、依赖安装、git 提交。
+- **结论**：v1 单机自包含、SQLite、Rust+axum、React+AntD、ISBN 管书目、馆藏码管流通、手机 HTTPS+拍照兜底。
+- **下一步**：M1-01 起搭建 workspace。
+- **阻塞**：无。
+
+### 2026-12-06 · ISBN 扫码 Demo 纵切片
+
+- **目标**：搭建框架并验证手机扫 ISBN 获取书目信息。
+- **完成**：
+  - Cargo/pnpm workspace、5 个 Rust crate、2 个 React app、2 个共享 package。
+  - ISBN 校验、SQLite 缓存、三 Provider、metadata/cover API、problem+json。
+  - 手机端实时扫码/拍照/手输；管理端占位；HTTPS CA 与 `/setup`。
+  - 16 个 Rust 测试、9 个 TS 测试；Playwright 浏览器端到端验证（照片识别路径）。
+- **未完成**：真机摄像头、认证、OpenAPI、seed、CI、完整迁移、`elib-tools`。
+- **新增决策**：ADR-026（豆瓣临时源）、ADR-027（工具链版本）、ADR-028（Demo 安全边界，后续更新为需登录）。
+- **下一步**：真机验证 + 书目源决策；然后补 M1。
+- **需要用户确认**：第 10 节 Q1/Q2 优先。
+
+### 2026-12-07 · 代理、根目录配置与扫码录入
+
+- **目标**：读取启动目录 `config.toml`；Provider 优先级 Google → Open Library → 豆瓣；前两者走代理；实现扫码录入书目。
+- **完成**：
+  - `config.toml` 移至仓库根目录，新增 `proxy_url`；服务默认读取当前目录 `config.toml`。
+  - 拆分直连/代理 `reqwest::Client`；Google/OL 走 `http://192.168.1.25:7890`，豆瓣直连；封面按域名选择客户端。
+  - 新增 `books` 迁移、`Book` 实体、`SqliteBookRepository`、`CatalogService`。
+  - 新增 `POST /api/v1/books/from-isbn`（201/200 幂等）与 `GET /api/v1/books`。
+  - 手机端“录入馆藏”与成功/重复状态；管理端“最近录入书目”。
+  - 移除 antd-mobile Toast，改用 inline flash（修复 React 19 下 `g is not a function`）。
+  - 证书按新 LAN IP 192.168.1.29 重新签发。
+- **验证**：17 Rust 测试、6 TS 测试、typecheck、clippy、fmt 通过；代理 Open Library 真实命中；录入新 ISBN 201、重复 200；Playwright 手机录入 + 管理端列表无 console error。
+- **未完成**：真机摄像头；Google 429 正向路径；副本/位置；认证；OpenAPI；CI。
+- **新增决策**：ADR-029（代理）、ADR-030（书目录入）；ADR-026 更新为“最后回退”。
+- **下一步**：真机验证 + Google 配额决策；补 M1 后进 M2。
+
+### 2026-12-07 · 认证、角色与借还
+
+- **目标**：管理员/馆员视图；管理员管理馆员账号；馆员登录、书目查询、借出/归还；密码存储合规。
+- **完成**：
+  - `users` / `sessions` / `loans` / `audit_logs` 迁移；Argon2id + PHC；会话 token SHA-256；HttpOnly Cookie；CSRF + Origin；登录限流。
+  - `admin create` / `admin reset-password` CLI；管理员用户管理 API/UI；软删除 + 会话吊销。
+  - 馆员搜索/借出/归还；书目可借状态；重复借出 409。
+  - 管理端登录 + 角色视图；手机端登录/登出；录入接口改为鉴权。
+- **验证**：22 Rust 测试、6 TS 测试、clippy/fmt/typecheck；管理员/馆员/手机三条 Playwright 流程。
+- **未完成**：审计写入、会话清理、副本/位置、真机摄像头、Google 配额。
+- **新增决策**：ADR-031（Argon2id/会话/CSRF）、ADR-032（书目单册借阅）、ADR-033（CLI 初始化管理员）。
+- **下一步**：用户验收 + M2 收尾 → M3 副本。
+
+### 2026-12-09 · 修复扫码后未入库
+
+- **目标**：定位“手机扫码之后没有录入数据库”。
+- **诊断**：服务端日志显示查询成功但无 `POST /books/from-isbn`；早期流程要求二次点击“录入馆藏”，实际漏点。
+- **修复**：扫码/拍照成功后自动录入；手工输入保留确认；已存在书目显示“馆藏中已有此书”；失败保留重试。
+- **验证**：新 EAN-13 扫码 → 自动 201 → SQLite 记录存在；22 Rust/6 TS 测试与类型检查保持通过。
+- **新增决策**：ADR-034。
+- **下一步**：真机复核；补“撤销误录入”与 M2 审计收尾。
+
+### 2026-12-09 · 修复 Origin 误判
+
+- **目标**：解决“录入馆藏时提示跨站请求被拒绝”。
+- **根因**：Origin 与 Host 整串大小写敏感比较；`.local`/代理/大小写混写会误判。
+- **修复**：主机名比较（忽略大小写/端口/末尾点），回环别名与局域网主机名放行；跨站仍拒绝并记录日志。
+- **验证**：三种同源写法 200；`evil.example` 403；24 Rust 测试通过。
+- **新增决策**：ADR-035。
+
+### 2026-12-09 · 馆藏计数、四角色与桌面实时提醒
+
+- **目标**：记录馆藏/借出/可借/保留数量；重复 ISBN 确认增藏；四角色分权；桌面实时提示采编变化。
+- **完成**：
+  - 0004 角色迁移、0005 馆藏计数/保留表/触发器；多册借阅；增藏/下架；保留/释放。
+  - 四角色提取器与账号 API/UI；图书馆员采编、图书管理员流通、读者只读。
+  - 手机重复 ISBN 计数确认；桌面 3 秒轮询实时动态。
+- **验证**：26 Rust + 6 TS；管理员建角色账号；馆员采编/增藏；经理多册借还/保留/释放；读者隐藏姓名；手机重复确认；桌面实时事件；无 pageerror。
+- **未完成**：审计写入、SSE、items/馆藏码、批量/续借、盘点/标签/导入、真机摄像头。
+- **新增决策**：ADR-036/037/038。
+- **下一步**：用户验收四角色与计数；补审计/SSE；再进 M3 items。
+
+### 2026-12-09 · 手机端图书管理员流通
+
+- **目标**：图书管理员手机端扫码/手输 ISBN 后可借出、归还、保留。
+- **完成**：结果卡增加流通面板；借出/保留填写姓名；当前借出逐条归还；当前保留逐条释放；操作后刷新计数。
+- **验证**：`manager1` 手机端完整流程通过；计数 `2/2` → `2/1/1` → `2/2` → `2/1/1` → `2/2`；无 pageerror。
+- **未完成**：真机摄像头；批量/续借；items。
+- **下一步**：用户真机验收；补审计/SSE。
+
+### 2026-12-09 · 馆藏 -1 与 +/- 二次确认
+
+- **目标**：采编支持馆藏 -1，+1/-1 点击后二次确认。
+- **完成**：后端 DELETE copies（可借校验、LAST_COPY/NO_AVAILABLE）；桌面确认弹窗；手机确认面板；最后一册禁用。
+- **验证**：桌面/手机 +1、-1、取消、最后一册；API 409 规则；26 Rust/6 TS 通过。
+- **下一步**：真机验收；items/馆藏码。
+
+### 2026-12-09 · 扫码黑屏修复
+
+- **目标**：修复扫码后黑屏、无结果。
+- **根因**：识别后先停摄像头；非 ISBN 未退出扫码页，错误不可见。
+- **修复**：卸载时停流；非 ISBN 回首页；启动加载层/8s 降级；拍照 8s 超时。
+- **验证**：9787115596024 拍照/模拟摄像头识别成功；非法 EAN 返回首页提示；无 pageerror。
+- **新增决策**：ADR-039。
+- **下一步**：真机摄像头复测。
+
+### 2026-12-09 · 扫码附加码 ISBN 提取
+
+- **目标**：修复附带价格码的图书条码提示“ISBN 长度必须为 10 或 13 位”。
+- **根因**：EAN-13 + 5 位附加码导致清洗后 18 位。
+- **修复**：TS/Rust 从长串中提取校验通过的 978/979 主 ISBN；附加码/噪声忽略。
+- **验证**：`978711559602490000`、`9787115596024 90000` → `9787115596024`；后端 from-isbn 200；27 Rust/8 TS 测试通过。
+- **新增决策**：ADR-040。
+
+### 2026-12-09 · 二维码误识别修复
+
+- **目标**：修复实拍图书条码提示 ISBN 长度错误。
+- **根因**：书旁 QR 被 ZXing 先解码，URL 进入 ISBN 校验。
+- **修复**：扫描器只启用 EAN-13；加 `containsIsbn` 过滤。
+- **验证**：IMG_3262 原图/裁切图均识别 EAN-13 `9787115596024`，显示《概率导论》；27 Rust/9 TS 通过。
+- **新增决策**：ADR-041。
+
+### 2026-12-09 · 标签权限、导出、二维码、MCP
+
+- **目标**：多标签权限；Excel 导出；启动二维码；书目标签/编辑；MCP+Skill。
+- **完成**：user_tags/book_tags；多标签 UI/API；admin 仅账号管理；librarian 编辑/导出；manager 导出/流通；标签筛选；QR；elib-mcp + SKILL。
+- **验证**：多标签并集、admin-only、标签搜索/编辑、Excel 下载、二维码渲染、MCP tools/search/update；28 Rust/9 TS 通过。
+- **未完成**：审计、SSE、items、真机摄像头。
+- **新增决策**：ADR-042..046。
+- **下一步**：用户验收标签组合/导出/QR/MCP；补审计与 items。
+
+<!-- 下一次会话请复制以下模板追加：
+
+### YYYY-MM-DD · 会话主题
+
+- **目标**：
+- **完成**：
+- **未完成 / 阻塞**：
+- **新增决策**：ADR-xxx
+- **下一步**：
+- **需要用户确认**：
+
+-->

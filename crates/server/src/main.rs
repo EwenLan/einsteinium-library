@@ -1,0 +1,545 @@
+mod config;
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use axum::{
+    Router,
+    body::Body,
+    http::{HeaderValue, StatusCode, header},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+};
+use axum_server::tls_rustls::RustlsConfig;
+use clap::{Args, Parser, Subcommand};
+use elib_api::ApiState;
+use elib_app::{
+    AuthService, CatalogService, CoverFetcher, LoanService, MetadataCache, MetadataProvider,
+    MetadataService, ReservationService,
+};
+use elib_infra::{
+    Argon2PasswordHasher, CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider,
+    SqliteBookRepository, SqliteLoanRepository, SqliteMetadataCache, SqliteReservationRepository,
+    SqliteSessionRepository, SqliteUserRepository, SystemClock,
+};
+use local_ip_address::local_ip;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use tower_http::services::{ServeDir, ServeFile};
+use tower_http::trace::TraceLayer;
+use tracing_subscriber::EnvFilter;
+
+use crate::config::Config;
+
+#[derive(Parser)]
+#[command(name = "elib-server", about = "Einsteinium Library demo server")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// 启动 HTTP/HTTPS 服务
+    Serve(ServeArgs),
+    /// 管理员账号维护（首次初始化、重置密码）
+    Admin(AdminArgs),
+}
+
+#[derive(Args)]
+struct AdminArgs {
+    /// TOML 配置路径（默认为当前启动目录下的 config.toml）
+    #[arg(long, default_value = "config.toml")]
+    config: PathBuf,
+    #[command(subcommand)]
+    command: AdminCommand,
+}
+
+#[derive(Subcommand)]
+enum AdminCommand {
+    /// 创建管理员账号
+    Create {
+        #[arg(long)]
+        username: String,
+        #[arg(long)]
+        display_name: String,
+        /// 仅用于自动化；不传则交互式输入
+        #[arg(long)]
+        password: Option<String>,
+    },
+    /// 重置账号密码（会吊销该账号全部会话）
+    ResetPassword {
+        #[arg(long)]
+        username: String,
+        #[arg(long)]
+        password: Option<String>,
+    },
+}
+
+#[derive(Args)]
+struct ServeArgs {
+    /// TOML 配置路径（默认为当前启动目录下的 config.toml）
+    #[arg(long, default_value = "config.toml")]
+    config: PathBuf,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| EnvFilter::new("info,elib_server=debug,elib_api=debug")),
+        )
+        .init();
+
+    match Cli::parse().command {
+        Command::Serve(args) => serve(args).await,
+        Command::Admin(args) => admin(args).await,
+    }
+}
+
+async fn serve(args: ServeArgs) -> anyhow::Result<()> {
+    let config_path = resolve_config_path(&args.config);
+    let config = Config::load(&config_path)?;
+    let pool = open_pool(&config).await?;
+
+    let timeout = Duration::from_secs(config.metadata.timeout_seconds);
+    let direct_client = build_http_client(None, timeout)?;
+    let proxied_client = build_http_client(config.metadata.proxy_url.as_deref(), timeout)?;
+
+    let proxy_configured = config
+        .metadata
+        .proxy_url
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if proxy_configured {
+        tracing::info!(
+            proxy = %mask_proxy_url(config.metadata.proxy_url.as_deref().unwrap_or_default()),
+            "Google Books / Open Library 将通过代理访问"
+        );
+    } else {
+        tracing::warn!("未配置 proxy_url，Google Books / Open Library 将直连");
+    }
+
+    let mut providers: Vec<Arc<dyn MetadataProvider>> = Vec::new();
+    for name in &config.metadata.providers {
+        let provider: Arc<dyn MetadataProvider> = match name.as_str() {
+            "douban" => Arc::new(DoubanProvider::new(direct_client.clone())),
+            "google_books" => Arc::new(GoogleBooksProvider::new(
+                proxied_client.clone(),
+                config
+                    .metadata
+                    .google_api_key
+                    .clone()
+                    .or_else(|| std::env::var("GOOGLE_BOOKS_API_KEY").ok()),
+            )),
+            "open_library" => Arc::new(OpenLibraryProvider::new(proxied_client.clone())),
+            other => anyhow::bail!("未知的书目源: {other}"),
+        };
+        providers.push(provider);
+    }
+    if providers.is_empty() {
+        anyhow::bail!("[metadata].providers 为空");
+    }
+
+    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(pool.clone()));
+    let service = Arc::new(MetadataService::new(
+        providers,
+        cache,
+        Arc::new(SystemClock),
+        chrono::Duration::days(config.metadata.cache_ttl_days),
+    ));
+    let covers: Arc<dyn CoverFetcher> = Arc::new(CoverService::new(direct_client, proxied_client));
+    let book_repository = Arc::new(SqliteBookRepository::new(pool.clone()));
+    let catalog = Arc::new(CatalogService::new(
+        service.clone(),
+        book_repository.clone(),
+        Arc::new(SystemClock),
+    ));
+    let loan_repository = Arc::new(SqliteLoanRepository::new(pool.clone()));
+    let book_repository_for_loans = book_repository.clone();
+    let loans = Arc::new(LoanService::new(
+        loan_repository,
+        book_repository,
+        Arc::new(SystemClock),
+    ));
+    let reservation_repository = Arc::new(SqliteReservationRepository::new(pool.clone()));
+    let reservations = Arc::new(ReservationService::new(
+        reservation_repository,
+        book_repository_for_loans,
+        Arc::new(SystemClock),
+    ));
+    let auth = build_auth_service(&pool);
+
+    let cert_path = PathBuf::from(&config.server.cert_path);
+    let key_path = PathBuf::from(&config.server.key_path);
+    let mut https_enabled = config.server.enable_https;
+    if https_enabled && (!cert_path.exists() || !key_path.exists()) {
+        tracing::warn!(
+            cert = %cert_path.display(),
+            key = %key_path.display(),
+            "TLS 证书不存在，降级为 HTTP；手机实时扫码需要 HTTPS"
+        );
+        https_enabled = false;
+    }
+
+    let bind_ip: IpAddr = config
+        .server
+        .bind
+        .parse()
+        .with_context(|| format!("server.bind 不是合法 IP: {}", config.server.bind))?;
+    let lan_ip = local_ip().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    let lan_host = match lan_ip {
+        IpAddr::V4(addr) => addr.to_string(),
+        IpAddr::V6(addr) => format!("[{addr}]"),
+    };
+    let mobile_url = if https_enabled {
+        format!("https://{lan_host}:{}/m/", config.server.https_port)
+    } else {
+        format!("http://{lan_host}:{}/m/", config.server.http_port)
+    };
+    let setup_url = format!("http://{lan_host}:{}/setup", config.server.http_port);
+
+    let state = Arc::new(ApiState {
+        metadata: service,
+        catalog,
+        auth,
+        loans,
+        reservations,
+        covers,
+        version: env!("CARGO_PKG_VERSION"),
+        lan_url: mobile_url.clone(),
+        https_enabled,
+        proxy_configured,
+        cookie_secure: config.server.cookie_secure,
+    });
+
+    let app = build_router(&config, state);
+
+    let http_addr = SocketAddr::new(bind_ip, config.server.http_port);
+    let http_listener = tokio::net::TcpListener::bind(http_addr)
+        .await
+        .with_context(|| format!("监听 HTTP {http_addr} 失败"))?;
+
+    print_banner(&config, &mobile_url, &setup_url, https_enabled);
+
+    let http_server = axum::serve(http_listener, app.clone());
+
+    if https_enabled {
+        let https_addr = SocketAddr::new(bind_ip, config.server.https_port);
+        let tls_config = RustlsConfig::from_pem_file(&cert_path, &key_path)
+            .await
+            .with_context(|| {
+                format!(
+                    "加载 TLS 证书失败: {} / {}",
+                    cert_path.display(),
+                    key_path.display()
+                )
+            })?;
+        tracing::info!("HTTPS 监听 https://{https_addr}/m/");
+        let https_server =
+            axum_server::bind_rustls(https_addr, tls_config).serve(app.into_make_service());
+
+        tokio::select! {
+            result = http_server => result?,
+            result = https_server => result?,
+        }
+    } else {
+        http_server.await?;
+    }
+
+    Ok(())
+}
+
+fn build_router(config: &Config, state: Arc<ApiState>) -> Router {
+    let admin_dir = PathBuf::from(&config.web.admin_dir);
+    let mobile_dir = PathBuf::from(&config.web.mobile_dir);
+    let admin_index = admin_dir.join("index.html");
+    let mobile_index = mobile_dir.join("index.html");
+
+    if !admin_index.exists() {
+        tracing::warn!(path = %admin_index.display(), "管理端 dist 不存在，请先运行 pnpm build:web");
+    }
+    if !mobile_index.exists() {
+        tracing::warn!(path = %mobile_index.display(), "手机端 dist 不存在，请先运行 pnpm build:web");
+    }
+
+    let mobile_service = ServeDir::new(&mobile_dir).fallback(ServeFile::new(&mobile_index));
+    let admin_service = ServeDir::new(&admin_dir).fallback(ServeFile::new(admin_index));
+
+    let setup_html = Arc::new(build_setup_html(&state));
+    let setup_route = {
+        let html = setup_html.clone();
+        get(move || {
+            let html = html.clone();
+            async move { Html((*html).clone()) }
+        })
+    };
+
+    let ca_path = PathBuf::from(&config.server.ca_path);
+    let ca_route = get(move || {
+        let path = ca_path.clone();
+        async move {
+            download_file(
+                path,
+                "application/x-x509-ca-cert",
+                "einsteinium-demo-ca.crt",
+            )
+            .await
+        }
+    });
+
+    let mobileconfig_path = PathBuf::from(&config.server.ca_mobileconfig_path);
+    let mobileconfig_route = get(move || {
+        let path = mobileconfig_path.clone();
+        async move {
+            download_file(
+                path,
+                "application/x-apple-aspen-config",
+                "einsteinium-demo-ca.mobileconfig",
+            )
+            .await
+        }
+    });
+
+    elib_api::router(state)
+        .merge(
+            Router::new()
+                .route("/setup", setup_route)
+                .route("/setup/ca.crt", ca_route)
+                .route("/setup/ca.mobileconfig", mobileconfig_route)
+                .nest_service("/m", mobile_service)
+                .fallback_service(admin_service),
+        )
+        .layer(TraceLayer::new_for_http())
+}
+
+async fn download_file(
+    path: PathBuf,
+    content_type: &'static str,
+    filename: &'static str,
+) -> Response {
+    match tokio::fs::read(&path).await {
+        Ok(bytes) => {
+            let mut response = Response::new(Body::from(bytes));
+            let headers = response.headers_mut();
+            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+            let disposition = format!("attachment; filename=\"{filename}\"");
+            if let Ok(value) = HeaderValue::from_str(&disposition) {
+                headers.insert(header::CONTENT_DISPOSITION, value);
+            }
+            response
+        }
+        Err(error) => {
+            tracing::warn!(%error, path = %path.display(), "读取证书失败");
+            (
+                StatusCode::NOT_FOUND,
+                "证书不存在，请先在仓库根目录运行 ./scripts/gen-cert.sh",
+            )
+                .into_response()
+        }
+    }
+}
+
+fn build_setup_html(state: &ApiState) -> String {
+    let cert_hint = if state.https_enabled {
+        r#"<p class="ok">HTTPS 已启用。先安装证书，再用手机打开 HTTPS 地址。</p>"#
+    } else {
+        r#"<p class="warn">HTTPS 未启用：手机只能使用拍照识别/手工输入。运行 <code>./scripts/gen-cert.sh</code> 后重启服务。</p>"#
+    };
+
+    format!(
+        r#"<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Einsteinium Library · 手机扫码设置</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; margin: 0; background: #f5f3ee; color: #1f2328; }}
+  main {{ max-width: 680px; margin: 0 auto; padding: 28px 20px 48px; }}
+  h1 {{ font-size: 24px; margin: 0 0 8px; }}
+  p, li {{ line-height: 1.7; }}
+  .card {{ background: #fff; border-radius: 16px; padding: 20px; box-shadow: 0 8px 30px rgba(31,35,40,.08); margin: 18px 0; }}
+  .url {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #f0ede6; padding: 10px 12px; border-radius: 10px; word-break: break-all; }}
+  .ok {{ color: #17663a; }}
+  .warn {{ color: #8a4b00; }}
+  code {{ background: #f0ede6; padding: 2px 6px; border-radius: 6px; }}
+  a.button {{ display: inline-block; background: #1f6f5c; color: #fff; text-decoration: none; padding: 12px 18px; border-radius: 999px; font-weight: 600; margin: 4px 6px 4px 0; }}
+  a.button.secondary {{ background: #fff; color: #1f6f5c; border: 1px solid #1f6f5c; }}
+</style>
+</head>
+<body>
+<main>
+  <h1>手机扫码 · 连接设置</h1>
+  <p>这个页面给手机用。装好证书后，手机浏览器才能调用摄像头实时扫描 ISBN。</p>
+  <div class="card">
+    <h2>1. 安装演示证书</h2>
+    <p><strong>iOS</strong>：优先下载描述文件，安装后再到 设置 → 通用 → 关于本机 → 证书信任设置 中启用完全信任。</p>
+    <p><a class="button" href="/setup/ca.mobileconfig">iOS 安装描述文件</a></p>
+    <p><strong>Android / 其他</strong>：下载 CA 证书，在 设置 → 安全 → 加密与凭据 → 安装 CA 证书 中导入。</p>
+    <p><a class="button secondary" href="/setup/ca.crt">下载 CA 证书</a></p>
+  </div>
+  <div class="card">
+    <h2>2. 打开扫码端</h2>
+    {cert_hint}
+    <p class="url">{}</p>
+    <p>若无法安装证书，仍可打开该地址并使用“拍照识别”或手工输入 ISBN。</p>
+  </div>
+  <div class="card">
+    <h2>3. 验证</h2>
+    <p>扫描一本书背面的 ISBN 条码（EAN-13），应显示书名、作者、出版社与封面。首次查询会请求外部书目源，之后走本地缓存。</p>
+  </div>
+</main>
+</body>
+</html>"#,
+        state.lan_url
+    )
+}
+
+async fn open_pool(config: &Config) -> anyhow::Result<sqlx::SqlitePool> {
+    let data_dir = PathBuf::from(&config.data.dir);
+    std::fs::create_dir_all(&data_dir)
+        .with_context(|| format!("创建数据目录 {} 失败", data_dir.display()))?;
+
+    let database_path = data_dir.join("elib-demo.db");
+    let connect_options = SqliteConnectOptions::new()
+        .filename(&database_path)
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal)
+        .foreign_keys(true)
+        .busy_timeout(Duration::from_secs(5));
+
+    let pool = SqlitePoolOptions::new()
+        .max_connections(5)
+        .connect_with(connect_options)
+        .await
+        .context("连接 SQLite 失败")?;
+
+    sqlx::migrate!("../../migrations")
+        .run(&pool)
+        .await
+        .context("执行数据库迁移失败")?;
+
+    Ok(pool)
+}
+
+fn build_auth_service(pool: &sqlx::SqlitePool) -> Arc<AuthService> {
+    Arc::new(AuthService::new(
+        Arc::new(SqliteUserRepository::new(pool.clone())),
+        Arc::new(SqliteSessionRepository::new(pool.clone())),
+        Arc::new(Argon2PasswordHasher::new()),
+        Arc::new(SystemClock),
+    ))
+}
+
+async fn admin(args: AdminArgs) -> anyhow::Result<()> {
+    let config = Config::load(&resolve_config_path(&args.config))?;
+    let pool = open_pool(&config).await?;
+    let auth = build_auth_service(&pool);
+
+    match args.command {
+        AdminCommand::Create {
+            username,
+            display_name,
+            password,
+        } => {
+            let password = match password {
+                Some(value) => value,
+                None => read_password_twice()?,
+            };
+            let user = auth
+                .create_admin(&username, &display_name, &password)
+                .await
+                .map_err(|error| anyhow::anyhow!("创建管理员失败: {error}"))?;
+            println!("管理员已创建: {} ({})", user.username, user.display_name);
+        }
+        AdminCommand::ResetPassword { username, password } => {
+            let password = match password {
+                Some(value) => value,
+                None => read_password_twice()?,
+            };
+            let user = auth
+                .reset_password_for_username(&username, &password)
+                .await
+                .map_err(|error| anyhow::anyhow!("重置密码失败: {error}"))?;
+            println!("密码已重置并吊销会话: {}", user.username);
+        }
+    }
+    Ok(())
+}
+
+fn read_password_twice() -> anyhow::Result<String> {
+    let first = rpassword::prompt_password("新密码: ").context("读取密码失败")?;
+    let second = rpassword::prompt_password("再次输入: ").context("读取密码失败")?;
+    if first != second {
+        anyhow::bail!("两次输入的密码不一致");
+    }
+    Ok(first)
+}
+
+fn resolve_config_path(path: &std::path::Path) -> PathBuf {
+    if path.exists() {
+        return path.to_path_buf();
+    }
+    if !path.is_absolute()
+        && let Ok(executable) = std::env::current_exe()
+        && let Some(directory) = executable.parent()
+    {
+        let candidate = directory.join(path);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
+}
+
+fn build_http_client(
+    proxy_url: Option<&str>,
+    timeout: Duration,
+) -> anyhow::Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .timeout(timeout)
+        .user_agent("einsteinium-library-demo/0.2");
+
+    if let Some(raw) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) {
+        let proxy = reqwest::Proxy::all(raw)
+            .with_context(|| format!("代理地址无效: {}", mask_proxy_url(raw)))?;
+        builder = builder.proxy(proxy);
+    }
+
+    builder.build().context("创建 HTTP 客户端失败")
+}
+
+fn mask_proxy_url(raw: &str) -> String {
+    let Ok(url) = reqwest::Url::parse(raw) else {
+        return "<invalid>".to_string();
+    };
+    let host = url.host_str().unwrap_or("<unknown>");
+    match url.port() {
+        Some(port) => format!("{}://{host}:{port}", url.scheme()),
+        None => format!("{}://{host}", url.scheme()),
+    }
+}
+
+fn print_banner(config: &Config, mobile_url: &str, setup_url: &str, https_enabled: bool) {
+    let admin_url = format!("http://127.0.0.1:{}/", config.server.http_port);
+    println!();
+    println!("  Einsteinium Library · ISBN 扫码演示");
+    println!("  ------------------------------------------------");
+    println!("  管理端:   {admin_url}");
+    println!("  手机端:   {mobile_url}");
+    println!("  手机设置: {setup_url}");
+    println!(
+        "  HTTPS:    {}",
+        if https_enabled {
+            "已启用"
+        } else {
+            "未启用（仅拍照/手输）"
+        }
+    );
+    println!("  提示:     手机与电脑需在同一 Wi-Fi；首次查询需能访问书目源。");
+    println!();
+}
