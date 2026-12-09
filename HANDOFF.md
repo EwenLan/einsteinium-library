@@ -503,7 +503,8 @@ pnpm start
   - 重复运行：CA 及其私钥哈希不变，叶证书序列号与私钥轮换；`-ForceNewCa` 重建 CA；`-LanIp 10.0.0.5` 生效；非法 `-LanIp` 报错并以退出码 1 结束；删除 `certs/` 后在其它工作目录用绝对路径运行也正常。
   - 端到端：用备用端口（18787/18443，临时配置，未改动 `config.toml`）启动 `elib-server`，rustls 正常加载新 PEM；Node/OpenSSL 客户端 `rejectUnauthorized: true` + 我们的 CA 校验通过（TLSv1.3、`authorized: true`、SAN/有效期正确），`GET /api/v1/health` 返回 200，`/setup/ca.crt` 与 `/setup/ca.mobileconfig` 返回的正是新生成的文件。
   - 本机 DSH 沙箱的两点限制（与改动无关）：① 禁止修改文件 ACL，`icacls` 收紧私钥在本机只打印警告（普通用户环境可成功）；② `pnpm check` 的 `pnpm typecheck` / `vitest` 阶段因 Node 无法打开命名管道报 `spawn EPERM`，改为直接跑 `tsc`（4 个工程全部通过）；Rust 侧 fmt、clippy、28 个测试在 `pnpm check` 中全部通过。
-  - 注意：本机 8787/8443 上还有一个会话开始前就在运行的 `elib-server`（旧证书已加载进内存），需重启才能用上新证书。
+  - 注意：`origin/main` 把演示库文件名从 `data/elib-demo.db` 改为 `data/elib.db`。本机已把旧库复制为 `data/elib.db`（旧 `elib-demo.db*` 保留；新二进制刚建出的空库改名为 `data/elib.db.fresh-<时间戳>*`，确认无用后可删）。本机 8787/8443 上的 `elib-server` 已停止并用新构建 + 新证书重启，`/api/v1/health` 200，`/setup/ca.crt` 与 `/setup/ca.mobileconfig` 返回新文件。
+  - 因 CA 是重新生成的，手机需要重新安装并信任 `certs/elib-ca.mobileconfig`（或 Android 的 `elib-ca.crt`）。
 - **未完成 / 阻塞**：iOS/Android 真机安装信任未验证；`san.cnf` 仅作可读记录（脚本用 .NET API 签发，不读取它）。
 - **下一步**：真机按 `/setup` 安装 CA 后复测 HTTPS 扫码；补 `docs/ops.md` 信任指引与终端二维码（M5-08 剩余部分）。
 - **需要用户确认**：是否还需要 `backup.ps1` 等其它 .sh 的 Windows 等价脚本。
