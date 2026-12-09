@@ -199,13 +199,13 @@
 ├── packages/{shared,api-client}
 ├── migrations/0001_metadata_cache.sql  0002_books.sql
 ├── config.toml
-├── scripts/gen-cert.sh
+├── scripts/gen-cert.sh  scripts/gen-cert.ps1
 ├── certs/   (gitignored：CA、服务器证书、私钥)
 ├── data/    (gitignored：elib-demo.db)
 └── target/  node_modules/  .cargo-home/  .pnpm-store/  (gitignored)
 ```
 
-- 分支 `main`，初始 commit `cd8d9eb`；本轮改动**均未提交**。
+- 分支 `main`，最近提交 `cb60209 docs: make commit and push mandatory after each work unit`；本轮 `gen-cert.ps1` 变更见第 13 节会话日志。
 - Demo 服务可能仍在后台运行（8787/8443）；如端口占用，先停止旧进程再 `pnpm demo`。
 - `certs/` 与 `data/` 是本机生成物，不随仓库分发。
 
@@ -223,6 +223,8 @@
 | 局域网 IP | 192.168.1.29（生成证书时；变化后需重跑 `./scripts/gen-cert.sh`） |
 
 > 本机 cargo 默认会写 `~/.cargo`，当前沙箱下不可写，因此构建时使用了工作区内 `CARGO_HOME=$PWD/.cargo-home`。普通开发机直接 `cargo` 即可。
+
+> 上表是原始开发机（macOS）记录。`scripts/gen-cert.ps1` 是在 Windows 11 26100 + PowerShell 7.6.10（.NET 9）上编写并验证的，见第 13 节会话日志；Windows 版用 `pwsh -File scripts/gen-cert.ps1` 或 `pnpm cert:win`。
 
 ## 7. Demo 运行与验证
 
@@ -474,6 +476,29 @@ pnpm demo
 - **未完成**：审计、SSE、items、真机摄像头。
 - **新增决策**：ADR-042..046。
 - **下一步**：用户验收标签组合/导出/QR/MCP；补审计与 items。
+
+### 2026-12-10 · Windows 证书脚本（scripts/gen-cert.ps1）
+
+- **目标**：Windows 上没有 bash / OpenSSL 时也能生成 Demo 用的本地 CA 与服务器证书。
+- **完成**：
+  - 新增 `scripts/gen-cert.ps1`（`#Requires -Version 7.0`），逻辑逐条对齐 `scripts/gen-cert.sh`：复用 CA、每次重签服务器证书、SAN 四项、10 年 CA / 825 天叶证书、收紧私钥、自检、生成 iOS `mobileconfig`。
+  - 不依赖 OpenSSL：用 .NET `CertificateRequest` + RSA 生成 CA 与叶证书；PEM 手写拼接（固定 LF、无 BOM），避免 `rustls-pemfile` / openssl 因 BOM 或 CRLF 解析失败。
+  - 补齐 .NET `Create()` 不会自动写的 Authority Key Identifier（按 RFC 5280 手工编码 `SEQUENCE { [0] keyIdentifier }`），与 openssl 签发结果对齐。
+  - 新增参数：`-LanIp`（覆盖自动探测，探测按“有网关 / 私有地址 / 物理网卡”打分）、`-ForceNewCa`（重建 CA）。
+  - 与 .sh 的两处差异：① `demo.csr` / `demo-ca.srl` 是 openssl 中间产物，进程内签发不需要，故不生成（其余文件名、格式一致）；② Windows 用 `icacls` 收紧私钥（等效 0600），自检用 `X509Chain` + 自定义信任根（等效 `openssl verify`）。
+  - `package.json` 增加 `cert:win`；AGENTS 第 4/7 节、README 快速开始、DESIGN 12.2 与目录树、TASKS M5-08 同步。
+- **验证**（Windows 11 26100 + PowerShell 7.6.10 / .NET 9）：
+  - `X509Chain` 自检通过（2 层）；叶证书 AKI 与 CA 的 SKI 一致；私钥与证书公钥匹配。
+  - 扩展与 .sh 对齐：`basicConstraints=CA:FALSE`（非关键）、`keyUsage` critical（digitalSignature+keyEncipherment）、`serverAuth`、SAN = localhost / 127.0.0.1 / `<host>.local` / LAN IPv4。
+  - 有效期：CA `now-1d → +3650d`，叶证书 `now-1d → +825d`；序列号 16 字节随机且为正。
+  - PEM 无 BOM、无 CRLF、每行 64 字符；`demo-ca.mobileconfig` 内嵌 DER 与 `demo-ca.crt` 逐字节一致，plist 结构与 UUID 合法。
+  - 重复运行：CA 及其私钥哈希不变，叶证书序列号与私钥轮换；`-ForceNewCa` 重建 CA；`-LanIp 10.0.0.5` 生效；非法 `-LanIp` 报错并以退出码 1 结束；删除 `certs/` 后在其它工作目录用绝对路径运行也正常。
+  - 端到端：用备用端口（18787/18443，临时配置，未改动 `config.toml`）启动 `elib-server`，rustls 正常加载新 PEM；Node/OpenSSL 客户端 `rejectUnauthorized: true` + 我们的 CA 校验通过（TLSv1.3、`authorized: true`、SAN/有效期正确），`GET /api/v1/health` 返回 200，`/setup/ca.crt` 与 `/setup/ca.mobileconfig` 返回的正是新生成的文件。
+  - 本机 DSH 沙箱的两点限制（与改动无关）：① 禁止修改文件 ACL，`icacls` 收紧私钥在本机只打印警告（普通用户环境可成功）；② `pnpm check` 的 `pnpm typecheck` / `vitest` 阶段因 Node 无法打开命名管道报 `spawn EPERM`，改为直接跑 `tsc`（4 个工程全部通过）；Rust 侧 fmt、clippy、28 个测试在 `pnpm check` 中全部通过。
+  - 注意：本机 8787/8443 上还有一个会话开始前就在运行的 `elib-server`（旧证书已加载进内存），需重启才能用上新证书。
+- **未完成 / 阻塞**：iOS/Android 真机安装信任未验证；`san.cnf` 仅作可读记录（脚本用 .NET API 签发，不读取它）。
+- **下一步**：真机按 `/setup` 安装 CA 后复测 HTTPS 扫码；补 `docs/ops.md` 信任指引与终端二维码（M5-08 剩余部分）。
+- **需要用户确认**：是否还需要 `backup.ps1` 等其它 .sh 的 Windows 等价脚本。
 
 <!-- 下一次会话请复制以下模板追加：
 

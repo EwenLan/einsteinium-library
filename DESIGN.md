@@ -122,7 +122,7 @@ einsteinium-library/
 │   ├── api-client/            # 生成的 OpenAPI 类型 + fetch 封装
 │   ├── shared/                # 纯函数：ISBN/馆藏码/格式化
 │   └── config/                # tsconfig / eslint / prettier 预设
-├── scripts/                   # dev.sh / build.sh / gen-cert.sh / backup.sh
+├── scripts/                   # dev.sh / build.sh / gen-cert.sh / gen-cert.ps1 / backup.sh
 ├── config.toml                # 启动目录配置（代理、端口、Provider 顺序）
 ├── certs/                     # 本地证书（gitignore）
 ├── docs/                      # perf.md / ops.md（后续）
@@ -1183,7 +1183,7 @@ features/scanner/
 
 ### 12.2 证书生成与信任
 
-`scripts/gen-cert.sh`（Demo 已实现）：
+`scripts/gen-cert.sh`（Demo 已实现；Windows 用等价的 `scripts/gen-cert.ps1`）：
 
 - 首次运行生成一个本地 CA（`certs/demo-ca.crt` + 私钥），之后复用；手机只需安装/信任这一次。
 - 每次运行用当前网卡地址签发服务器证书（`certs/demo-cert.pem` + `certs/demo-key.pem`），SAN 包含 `localhost`、`127.0.0.1`、`<hostname>.local`、当前局域网 IPv4。
@@ -1191,6 +1191,9 @@ features/scanner/
 - IP 变化后重新运行脚本并重启服务即可，不需要手机重新安装 CA。
 - 证书用 `openssl verify -CAfile certs/demo-ca.crt certs/demo-cert.pem` 自检。
 - 同时生成 `certs/demo-ca.mobileconfig`，iOS 打开 `/setup/ca.mobileconfig` 可一键安装；Android 下载 `/setup/ca.crt`。
+- `scripts/gen-cert.ps1` 用 .NET X509 API 实现同样逻辑（不依赖 OpenSSL 命令行），产出的文件名、
+  扩展名与 SAN/EKU/有效期完全一致，因此 `config.toml` 与 elib-server 无需区分平台；
+  Windows 权限用 `icacls` 收紧到当前用户（等效 0600），自检改用 `X509Chain` + 自定义信任根（等效 `openssl verify`）。
 
 手机信任步骤（写入 `docs/ops.md`）：
 

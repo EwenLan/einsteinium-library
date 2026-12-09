@@ -18,6 +18,13 @@ cargo run -p elib-server -- admin create --username admin --display-name 管理�
 pnpm demo                  # 构建两个前端并启动 Rust 服务
 ```
 
+Windows 上没有 bash 时，用等价的 PowerShell 版脚本生成同一套证书（无需安装 OpenSSL，需 PowerShell 7+）：
+
+```powershell
+pnpm cert:win              # 等价于 pwsh -File scripts/gen-cert.ps1
+pwsh -File scripts/gen-cert.ps1 -LanIp 192.168.1.29   # 手机访问用的局域网 IP 探测不准时手动指定
+```
+
 已有管理员忘记密码：
 
 ```bash

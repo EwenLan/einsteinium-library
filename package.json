@@ -15,7 +15,8 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test && cargo test --workspace",
     "check": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm -r --if-present test",
-    "cert": "./scripts/gen-cert.sh"
+    "cert": "./scripts/gen-cert.sh",
+    "cert:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/gen-cert.ps1"
   },
   "devDependencies": {
     "@types/node": "26.6.11",
