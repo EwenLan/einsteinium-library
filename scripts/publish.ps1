@@ -295,6 +295,10 @@ Einsteinium Library $Version ($architecture)
     重启程序会自动用原 CA 重签服务器证书，手机不用重新装证书。
   - 想用外部 CA 签发的证书：[tls].auto_generate = false，并把证书放到
     [server].cert_path / key_path 指定的位置（此时程序不生成、不探测、不重签）。
+  - 手机连不上但本机能开管理端：多半是 Windows 防火墙。程序默认会尝试写入入站规则
+    （[server].manage_firewall = true），需要管理员身份；没写成功时日志会给出可直接
+   复制的 netsh 命令。只在自己信任的网络用时也可以把 [server].firewall_profile
+    从 any 改成 private,domain。
   - 改端口 / 关 HTTPS / 加代理：直接编辑 config.toml，重启程序。
   - 指定运行目录：设置环境变量 ELIB_HOME=<目录>。
   - 运行目录不可写（例如放在 Program Files）时，程序自动改用
@@ -346,6 +350,8 @@ if ($SkipSmokeTest) {
     $smokeConfig = (Get-Content -LiteralPath (Join-Path $root 'config.toml') -Raw)
     $smokeConfig = $smokeConfig -replace '(?m)^http_port\s*=.*$', "http_port = $httpPort"
     $smokeConfig = $smokeConfig -replace '(?m)^https_port\s*=.*$', "https_port = $httpsPort"
+    # 自检用的是临时随机端口：不要往本机防火墙里写规则，关掉这项避免留下垃圾规则。
+    $smokeConfig = $smokeConfig -replace '(?m)^manage_firewall\s*=.*$', 'manage_firewall = false'
     [System.IO.File]::WriteAllText(
         (Join-Path $smokeDir 'config.toml'),
         $smokeConfig,

@@ -13,6 +13,12 @@ ca_key_path = "certs/elib-ca.key"
 ca_mobileconfig_path = "certs/elib-ca.mobileconfig"
 # 当前同时提供 HTTP 管理端，默认不强制 Secure cookie；只走 HTTPS 时建议改为 true
 cookie_secure = false
+# 仅 Windows：启动时自动写入入站防火墙规则，放行 HTTP/HTTPS 端口（需要管理员权限）。
+# 非管理员启动时只会打印一条警告 + 可复制的 netsh 命令，不影响服务运行。
+manage_firewall = true
+# 仅 Windows：规则生效的网络位置。any = 公用/专用/域都放行（Windows 常把陌生 Wi-Fi 标为"公用"）；
+# 只在自己信任的网络里用，可以改成 "private,domain" 收窄。
+firewall_profile = "any"
 
 [tls]
 # true = 证书缺失时自动生成（P-256 自签 CA + 服务器证书）。

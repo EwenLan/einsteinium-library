@@ -1267,6 +1267,24 @@ features/scanner/
 已有 `config.toml` 未被覆盖、`admin / Changeme_123` 可登录、HTTPS 可用。任何一步失败即中止并保留现场。
 
 已知限制：发行包自检不覆盖真机安装证书；`auto_generate=false` 时证书完全由运维负责（过期/换 IP 都不会自动处理）。
+自检用临时随机端口，因此自检配置里固定 `manage_firewall = false`，避免往本机防火墙写入垃圾规则。
+
+### 12.5 Windows 入站防火墙（仅 Windows）
+
+Windows 默认拦截未放行的入站连接，表现为"本机浏览器能开管理端、手机却一直超时"。因此 `serve` 启动时（`crates/server/src/firewall.rs`）：
+
+| 行为 | 说明 |
+| --- | --- |
+| 触发条件 | `[server].manage_firewall = true`（默认）。**仅 Windows 编译**；Linux/macOS 的 `ensure` 直接返回 `Unsupported`，不执行任何命令、不产生副作用 |
+| 规则 | 固定名 `Einsteinium Library`，`dir=in action=allow protocol=TCP`，`localport` = `http_port`（HTTPS 开启时再 `,https_port`），`profile` = `[server].firewall_profile` |
+| 幂等 | 先 `netsh advfirewall firewall show rule name=...`：退出码 0 视为已存在，用 `set rule ... new localport/profile/enable=yes` 刷新（改端口能跟上）；否则 `add rule` |
+| 权限 | 写规则需要管理员。非管理员时只打一条 WARN（含 `netsh` 原文原因）并附**可直接复制**的命令，服务照常启动 |
+| 无黑框 | 调用 `netsh` 时加 `CREATE_NO_WINDOW`，双击启动不会闪控制台 |
+| 参数传递 | 按 argv 逐个传（不拼命令行字符串），规则名/描述里的空格与引号不会被拆错 |
+
+默认 `firewall_profile = "any"`：Windows 常把陌生 Wi-Fi 标为"公用网络"，只放行专用/域会让手机连不上；只在自己信任的网络里用，或改成 `private,domain` 收窄。
+
+`netsh` 选择理由：所有 Windows 版本自带、无需新依赖、无 COM/服务依赖；纯函数（端口列表、`netsh` 参数、profile 规范化、手工命令）都有单测，实际命令只在 Windows 上执行。
 
 ## 13. 错误码
 

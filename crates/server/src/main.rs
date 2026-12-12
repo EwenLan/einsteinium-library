@@ -1,6 +1,7 @@
 mod certgen;
 mod config;
 mod embed;
+mod firewall;
 
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -126,6 +127,7 @@ async fn main() -> anyhow::Result<()> {
 async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
     let config_path = resolve_config_path(&args.config);
     let config = Config::load(&config_path)?;
+    log_firewall_outcome(firewall::ensure(&config));
     let pool = open_pool(&config).await?;
 
     let timeout = Duration::from_secs(config.metadata.timeout_seconds);
@@ -549,6 +551,38 @@ fn mask_proxy_url(raw: &str) -> String {
     match url.port() {
         Some(port) => format!("{}://{host}:{port}", url.scheme()),
         None => format!("{}://{host}", url.scheme()),
+    }
+}
+
+/// 打印防火墙规则处理结果（仅 Windows 会产生 Ensured/Failed）。
+fn log_firewall_outcome(outcome: firewall::FirewallOutcome) {
+    match outcome {
+        firewall::FirewallOutcome::Disabled => {
+            tracing::debug!("已关闭 Windows 防火墙规则管理（[server].manage_firewall = false）");
+        }
+        firewall::FirewallOutcome::Unsupported => {
+            tracing::debug!("非 Windows 平台，跳过防火墙入站规则");
+        }
+        firewall::FirewallOutcome::Ensured {
+            ports,
+            profile,
+            updated,
+        } => {
+            tracing::info!(
+                rule = firewall::RULE_NAME,
+                %ports,
+                %profile,
+                updated,
+                "Windows 入站防火墙规则已就绪"
+            );
+        }
+        firewall::FirewallOutcome::Failed { reason, hint } => {
+            tracing::warn!(
+                %reason,
+                %hint,
+                "未能写入 Windows 入站防火墙规则；若手机无法访问，请按提示以管理员身份运行一次"
+            );
+        }
     }
 }
 

@@ -35,6 +35,13 @@ pub struct ServerConfig {
     pub ca_key_path: String,
     #[serde(default = "default_ca_mobileconfig_path")]
     pub ca_mobileconfig_path: String,
+    /// 仅 Windows：启动时确保防火墙入站规则放行 HTTP/HTTPS 端口（需要管理员权限）。
+    /// 其他平台忽略。
+    #[serde(default = "default_true")]
+    pub manage_firewall: bool,
+    /// 仅 Windows：入站规则生效的网络配置文件（`any` / `private,domain` / `public` …）。
+    #[serde(default = "default_firewall_profile")]
+    pub firewall_profile: String,
 }
 
 /// TLS 证书生成参数。
@@ -127,6 +134,11 @@ fn default_ca_key_path() -> String {
 
 fn default_ca_mobileconfig_path() -> String {
     "certs/elib-ca.mobileconfig".to_string()
+}
+
+fn default_firewall_profile() -> String {
+    // Windows 常把陌生 Wi-Fi 标记为"公用网络"；默认 any 才能让手机连通。
+    "any".to_string()
 }
 
 fn default_providers() -> Vec<String> {

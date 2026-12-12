@@ -558,6 +558,27 @@ pnpm start
 - **下一步**：真机验证；加首登强制改密；Windows 代码签名。
 - **需要用户确认**：`ca_key_path` 是新增的配置键（重签叶证书必需），是否接受这个键名；是否需要“首次登录强制改密”。
 
+### 2026-12-10 · Windows 入站防火墙规则（仅 Windows）
+
+- **目标**：解决"本机能开管理端、手机访问 8787/8443 一直超时"的首次部署卡点；该能力只在 Windows 生效，Linux/macOS 不受影响。
+- **完成**：
+  - `crates/server/src/firewall.rs`（新增）：`serve` 启动时按 `[server].manage_firewall`（默认 true）确保入站规则。规则名固定 `Einsteinium Library`，`dir=in action=allow protocol=TCP`，端口取 `http_port`（HTTPS 开启时加 `https_port`），`profile` 取 `[server].firewall_profile`（默认 `any`）。
+  - 幂等：`netsh advfirewall firewall show rule name=...` 的**退出码**判断是否已存在（不解析本地化文本）；已存在 → `set rule ... new localport/profile/enable=yes`（改端口也跟随），不存在 → `add rule`。
+  - 需要管理员；非管理员只打一条 WARN（附 netsh 原文原因 + 可直接复制的命令），服务照常启动。调用 `netsh` 加 `CREATE_NO_WINDOW`，双击启动不闪控制台；参数按 argv 传，避免规则名/描述里的空格引号问题。
+  - **平台隔离**：整个模块只在 Windows 执行命令；非 Windows 的 `ensure` 返回 `Unsupported` 并只写 debug 日志，不产生任何副作用。纯函数（端口列表、netsh 参数、profile 规范化、手工命令）跨平台单测。
+  - `config.toml` 增加 `manage_firewall` / `firewall_profile`（含注释）；`scripts/publish.ps1` 自检配置里强制 `manage_firewall = false`（自检用随机端口，避免往本机写垃圾规则）；`启动说明.txt` 增加"手机连不上先看防火墙"的排障段落。
+  - 文档：DESIGN 新增 12.5、DECISION ADR-050、TASKS M10-10、README。
+- **验证**（Windows 11 26100）：
+  - `netsh` 参数语法实测：`show rule`（不存在 → "No rules match"，退出码 1）、`set rule ... new localport=... profile=... enable=yes`（解析通过，报 "No rules match" 而非语法错误）、`add rule ...`（解析通过，报 "The requested operation requires elevation"）。
+  - 非管理员启动：日志 `WARN 未能写入 Windows 入站防火墙规则 … reason=netsh 退出码 1：请求的操作需要提升(作为管理员运行)`，`hint` 里带完整可复制命令；服务继续启动（HTTP 健康检查 200）。
+  - `manage_firewall=false`：只打 DEBUG "已关闭 Windows 防火墙规则管理"，未执行 netsh，服务正常。
+  - `cargo test --workspace` **52 passed**（server 23：新增防火墙 6 条）；`cargo fmt` / `clippy -D warnings` 通过。
+- **未完成 / 阻塞**：
+  - 本会话的 shell **没有管理员权限**，因此"规则真的被写入并生效"这条只验证到命令解析与失败提示；需要管理员身份运行一次才能实测（命令已给出，`netsh advfirewall firewall show rule name="Einsteinium Library"` 可复核）。
+  - 本机当前网络被 Windows 标为"公用"，所以默认 `profile=any`；若改用 `private,domain` 需要先确认网络位置。
+- **新增决策**：ADR-050。
+- **下一步**：以管理员身份启动一次（或手工执行日志里的 netsh 命令）后复核 `show rule`；真机验证手机在防火墙放行后能否连上。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

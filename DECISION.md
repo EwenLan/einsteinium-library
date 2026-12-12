@@ -731,6 +731,31 @@
   - 用主机名 `.local` 作为主地址（Android 解析不可靠）。
   - 每次启动无条件重签（会让已装描述文件的手机频繁失效）。
 
+---
+
+## ADR-050 Windows 启动时自动写入入站防火墙规则（仅 Windows）
+
+- **状态**：Accepted
+- **日期**：2026-12-10
+- **背景**：发行版在 Windows 上首次运行后，本机 `http://127.0.0.1:8787/` 正常，但手机访问 `https://<IP>:8443/m/` 一直超时——Windows Defender 防火墙默认拦截未放行的入站连接。管理员不知道要去"高级安全 Windows Defender 防火墙"手工建规则，是最容易卡住的安装步骤。
+- **决策**：
+  - `serve` 启动时（`[server].manage_firewall = true`，默认）确保存在入站规则：名固定 `Einsteinium Library`，`dir=in action=allow protocol=TCP`，`localport` 取 `http_port`（HTTPS 开启时加 `https_port`）。
+  - 幂等：先用 `netsh ... show rule name=...` 的**退出码**判断是否存在（不解析本地化文本）；存在则 `set rule ... new localport/profile/enable=yes`（改端口能跟上），否则 `add rule`。
+  - 需要管理员权限；非管理员时只打一条 WARN（含 netsh 原文原因）并附可直接复制的命令，**不阻断启动**。
+  - 调用 `netsh` 时加 `CREATE_NO_WINDOW`（双击启动不闪黑框），参数按 argv 传以避免引号问题。
+  - **仅 Windows 编译**：`firewall.rs` 的 `ensure` 在非 Windows 返回 `Unsupported`，不执行命令；纯函数（端口、参数、profile 规范化、手工命令）跨平台单测。
+  - `[server].firewall_profile` 默认 `"any"`：Windows 常把陌生 Wi-Fi 标为"公用网络"，只放行专用/域会导致手机连不上；收窄用 `private,domain`。
+- **后果**：
+  - 以管理员身份运行一次后，同一台机器后续启动（包括普通双击）都会命中已有规则，不再需要提权；
+  - 规则会一直存在，换端口后 `set` 会刷新；卸载程序不会自动删规则（规则名固定，便于手工删除）；
+  - `profile=any` 意味着在公用网络上也放行这两个端口；应用本身有登录 + CSRF，且不对外映射，风险可接受，介意就改成 `private,domain`；
+  - Linux/macOS 版本不含这段代码，行为与之前完全一致。
+- **被否方案**：
+  - 用 `New-NetFirewallRule`（PowerShell）：启动更慢、依赖 PowerShell 可用性；
+  - 用 `INetFwPolicy2` COM / `windows` crate：需要新增依赖，且仍需管理员；
+  - 通过 UAC 自动提权（`runas`）：会在启动时弹权限框，违背"双击即用"；
+  - 默认放行程序（`program=` 规则）：exe 移动/升级后规则失效，且范围更大；
+  - 默认 `private,domain`：本机实测网络被标为"公用"，会让功能对用户无效。
 
 ---
 

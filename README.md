@@ -60,8 +60,13 @@ pwsh -File scripts/publish.ps1 -Version 0.2.0    # 可选：指定包名版本
 - `[server].public_host`：手机访问用的地址（IP 或主机名），留空 = 自动探测本机 IP；
   它同时决定证书 SAN、二维码与 `/setup` 页 URL；
 - `[tls].auto_generate`（默认 `true`）/ `regenerate_on_ip_change`（默认 `true`）：见 [DESIGN.md](DESIGN.md) 12.2；
+- `[server].manage_firewall`（默认 `true`，**仅 Windows**）/ `firewall_profile`（默认 `any`）：
+  启动时自动写入入站规则放行 HTTP/HTTPS 端口，需要管理员身份；非管理员只提示、不影响启动（见 DESIGN 12.5）；
 - `[server].cookie_secure` 默认 `false`（当前版本同时提供 HTTP 管理端）；只走 HTTPS 时建议 `true`；
 - 数据库：`data/elib.db`；证书：`certs/elib-ca.crt`、`certs/elib-cert.pem`、`certs/elib-key.pem`。
+
+Windows 第一次部署建议右键「以管理员身份运行」一次，让程序写入防火墙规则（规则名 `Einsteinium Library`）。
+如果只提示未写入，可以手工执行程序日志里给出的那条 `netsh advfirewall firewall add rule ...`。
 
 启动后：
 
