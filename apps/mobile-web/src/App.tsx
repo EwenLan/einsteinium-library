@@ -28,6 +28,10 @@ import BookCard from "./components/BookCard";
 import MobileLogin from "./components/MobileLogin";
 import Scanner from "./components/Scanner";
 
+const FLASH_TIMEOUT_MS = 3500;
+const LOOKUP_LIMIT = 5;
+const HTTP_UNAUTHORIZED = 401;
+
 const SAMPLE_ISBNS = [
   { isbn: "9780132350884", label: "Clean Code" },
   { isbn: "9787115428028", label: "Python 编程" },
@@ -82,7 +86,7 @@ export default function App() {
         }
       })
       .catch((reason: unknown) => {
-        if (!cancelled && !(reason instanceof ApiError && reason.status === 401)) {
+        if (!cancelled && !(reason instanceof ApiError && reason.status === HTTP_UNAUTHORIZED)) {
           setFlash({
             kind: "error",
             text: "无法连接后端，请确认服务已启动",
@@ -107,7 +111,7 @@ export default function App() {
     flashTimer.current = window.setTimeout(() => {
       setFlash(null);
       flashTimer.current = null;
-    }, 3500);
+    }, FLASH_TIMEOUT_MS);
   }, []);
 
   useEffect(() => {
@@ -120,7 +124,7 @@ export default function App() {
 
   const refreshHolding = useCallback(async (isbn13: string) => {
     try {
-      const matches = await listBooks(isbn13, 5);
+      const matches = await listBooks(isbn13, LOOKUP_LIMIT);
       setHolding(
         matches.items.find((item) => item.isbn13 === isbn13) ?? null,
       );
@@ -161,7 +165,7 @@ export default function App() {
     try {
       const [result, matches] = await Promise.all([
         lookupIsbn(isbn),
-        listBooks(isbn, 5).catch(() => null),
+        listBooks(isbn, LOOKUP_LIMIT).catch(() => null),
       ]);
       setBook(result);
       setHolding(

@@ -219,7 +219,7 @@ config.toml                    启动目录配置
 ## 验证
 
 ```bash
-cargo test --workspace        # 28 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、MCP 工具边界
+cargo test --workspace        # 61 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
 pnpm typecheck                # 两个 app + 两个 package
 pnpm --filter @elib/shared test
 ```

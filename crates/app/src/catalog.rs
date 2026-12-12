@@ -186,69 +186,7 @@ impl CatalogService {
         let Some(mut book) = self.repository.find_by_id(book_id).await? else {
             return Err(CatalogError::NotFound);
         };
-
-        if let Some(title) = input.title {
-            let title = title.trim().to_string();
-            if title.is_empty() || title.chars().count() > 500 {
-                return Err(CatalogError::Validation(
-                    "题名不能为空且不超过 500 个字符".into(),
-                ));
-            }
-            book.title = title;
-        }
-        if let Some(subtitle) = input.subtitle {
-            book.subtitle = subtitle
-                .map(|value| value.trim().to_string())
-                .filter(|v| !v.is_empty());
-        }
-        if let Some(authors) = input.authors {
-            book.authors = authors
-                .into_iter()
-                .map(|author| author.trim().to_string())
-                .filter(|author| !author.is_empty())
-                .take(32)
-                .collect();
-        }
-        if let Some(publisher) = input.publisher {
-            book.publisher = publisher
-                .map(|value| value.trim().to_string())
-                .filter(|v| !v.is_empty());
-        }
-        if let Some(year) = input.published_year {
-            if year.is_some_and(|value| !(1000..=3000).contains(&value)) {
-                return Err(CatalogError::Validation(
-                    "出版年份应在 1000–3000 之间".into(),
-                ));
-            }
-            book.published_year = year;
-        }
-        if let Some(pages) = input.pages {
-            if pages.is_some_and(|value| value < 0) {
-                return Err(CatalogError::Validation("页数不能为负数".into()));
-            }
-            book.pages = pages;
-        }
-        if let Some(price) = input.price {
-            book.price = price
-                .map(|value| value.trim().to_string())
-                .filter(|v| !v.is_empty());
-        }
-        if let Some(summary) = input.summary {
-            let summary = summary
-                .map(|value| value.trim().to_string())
-                .filter(|v| !v.is_empty());
-            if summary
-                .as_ref()
-                .is_some_and(|value| value.chars().count() > 20000)
-            {
-                return Err(CatalogError::Validation("简介不能超过 20000 个字符".into()));
-            }
-            book.summary = summary;
-        }
-        if let Some(tags) = input.tags {
-            book.tags = normalize_tags(tags);
-        }
-
+        apply_update(&mut book, input)?;
         book.updated_at = self.clock.now().to_rfc3339();
         self.repository.update_metadata(&book).await?;
         Ok(book)
@@ -328,4 +266,99 @@ fn normalize_tags(tags: Vec<String>) -> Vec<String> {
 /// 测试与本地调试用：允许直接基于已知元数据构造记录。
 pub fn book_from_metadata(metadata: BookMetadata, created_at: String) -> Book {
     Book::from_metadata(Uuid::now_v7().to_string(), metadata, created_at)
+}
+
+const MAX_TITLE_CHARS: usize = 500;
+const MAX_AUTHOR_COUNT: usize = 32;
+const MIN_PUBLISHED_YEAR: i32 = 1000;
+const MAX_PUBLISHED_YEAR: i32 = 3000;
+const MAX_SUMMARY_CHARS: usize = 20_000;
+
+fn apply_update(book: &mut Book, input: BookUpdate) -> Result<(), CatalogError> {
+    if let Some(title) = input.title {
+        apply_title(book, title)?;
+    }
+    if let Some(subtitle) = input.subtitle {
+        book.subtitle = optional_text(subtitle);
+    }
+    if let Some(authors) = input.authors {
+        book.authors = normalize_authors(authors);
+    }
+    if let Some(publisher) = input.publisher {
+        book.publisher = optional_text(publisher);
+    }
+    if let Some(year) = input.published_year {
+        apply_year(book, year)?;
+    }
+    if let Some(pages) = input.pages {
+        apply_pages(book, pages)?;
+    }
+    if let Some(price) = input.price {
+        book.price = optional_text(price);
+    }
+    if let Some(summary) = input.summary {
+        apply_summary(book, summary)?;
+    }
+    if let Some(tags) = input.tags {
+        book.tags = normalize_tags(tags);
+    }
+    Ok(())
+}
+
+fn apply_title(book: &mut Book, title: String) -> Result<(), CatalogError> {
+    let title = title.trim().to_string();
+    if title.is_empty() || title.chars().count() > MAX_TITLE_CHARS {
+        return Err(CatalogError::Validation(format!(
+            "题名不能为空且不超过 {MAX_TITLE_CHARS} 个字符"
+        )));
+    }
+    book.title = title;
+    Ok(())
+}
+
+fn normalize_authors(authors: Vec<String>) -> Vec<String> {
+    authors
+        .into_iter()
+        .map(|author| author.trim().to_string())
+        .filter(|author| !author.is_empty())
+        .take(MAX_AUTHOR_COUNT)
+        .collect()
+}
+
+fn optional_text(value: Option<String>) -> Option<String> {
+    value
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+fn apply_year(book: &mut Book, year: Option<i32>) -> Result<(), CatalogError> {
+    if year.is_some_and(|value| !(MIN_PUBLISHED_YEAR..=MAX_PUBLISHED_YEAR).contains(&value)) {
+        return Err(CatalogError::Validation(format!(
+            "出版年份应在 {MIN_PUBLISHED_YEAR}–{MAX_PUBLISHED_YEAR} 之间"
+        )));
+    }
+    book.published_year = year;
+    Ok(())
+}
+
+fn apply_pages(book: &mut Book, pages: Option<i32>) -> Result<(), CatalogError> {
+    if pages.is_some_and(|value| value < 0) {
+        return Err(CatalogError::Validation("页数不能为负数".into()));
+    }
+    book.pages = pages;
+    Ok(())
+}
+
+fn apply_summary(book: &mut Book, summary: Option<String>) -> Result<(), CatalogError> {
+    let summary = optional_text(summary);
+    if summary
+        .as_ref()
+        .is_some_and(|value| value.chars().count() > MAX_SUMMARY_CHARS)
+    {
+        return Err(CatalogError::Validation(format!(
+            "简介不能超过 {MAX_SUMMARY_CHARS} 个字符"
+        )));
+    }
+    book.summary = summary;
+    Ok(())
 }

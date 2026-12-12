@@ -40,6 +40,11 @@ import {
 
 const { Title, Paragraph, Text } = Typography;
 
+const LIVE_POLL_MS = 3000;
+const SEARCH_DEBOUNCE_MS = 250;
+const BOOK_FETCH_LIMIT = 100;
+const LIVE_EVENT_LIMIT = 6;
+
 interface CatalogPanelProps {
   tags: UserRole[];
 }
@@ -196,7 +201,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
           at,
         })),
         ...current,
-      ].slice(0, 6),
+      ].slice(0, LIVE_EVENT_LIMIT),
     );
   }, []);
 
@@ -206,7 +211,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
         setLoading(true);
       }
       try {
-        const response = await listBooks(keyword, 100, tagFilter);
+        const response = await listBooks(keyword, BOOK_FETCH_LIMIT, tagFilter);
         setBooks(response.items);
         setLastUpdated(new Date().toISOString());
         if (silent) {
@@ -234,7 +239,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     previousRef.current = null;
     const timer = window.setTimeout(() => {
       void load(query, false);
-    }, 250);
+    }, SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
   }, [query, tagFilter, load]);
 
@@ -252,7 +257,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     }
     const timer = window.setInterval(() => {
       void load(query, true);
-    }, 3000);
+    }, LIVE_POLL_MS);
     return () => window.clearInterval(timer);
   }, [live, query, tagFilter, load]);
 

@@ -29,69 +29,38 @@ impl CoverService {
     }
 
     pub async fn fetch_cover(&self, book: &BookMetadata) -> Result<Option<CoverImage>, CoverError> {
-        if let Some(cached) = self
-            .cache
-            .lock()
-            .map_err(|_| CoverError::Http("封面缓存锁损坏".to_string()))?
-            .get(&book.isbn13)
-            .cloned()
-        {
+        if let Some(cached) = self.get_cached(&book.isbn13)? {
             return Ok(Some(cached));
         }
-
         let Some(url) = book.cover_url.as_deref() else {
             return Ok(None);
         };
         if !is_allowed_cover_url(url) {
             return Err(CoverError::InvalidUrl(url.to_string()));
         }
-
         let is_douban = url.contains("doubanio.com");
         let client = if is_douban {
             &self.direct_client
         } else {
             &self.proxied_client
         };
-        let mut request = client.get(url).timeout(Duration::from_secs(8));
-        if is_douban {
-            request = request.header(header::REFERER, DOUBAN_REFERER);
-        }
-
-        let response = request
-            .send()
-            .await
-            .map_err(|error| CoverError::Http(error.to_string()))?;
-
-        if response.status() == StatusCode::NOT_FOUND {
+        let Some(cover) = fetch_remote(client, url, is_douban).await? else {
             return Ok(None);
-        }
-        if !response.status().is_success() {
-            return Err(CoverError::Http(format!("HTTP {}", response.status())));
-        }
-
-        let content_type = response
-            .headers()
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("")
-            .to_string();
-        if !content_type.starts_with("image/") {
-            return Ok(None);
-        }
-
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|error| CoverError::Http(error.to_string()))?;
-        if bytes.len() > MAX_COVER_BYTES {
-            return Err(CoverError::TooLarge);
-        }
-
-        let cover = CoverImage {
-            content_type,
-            bytes: bytes.to_vec(),
         };
+        self.put_cached(&book.isbn13, &cover)?;
+        Ok(Some(cover))
+    }
 
+    fn get_cached(&self, isbn: &str) -> Result<Option<CoverImage>, CoverError> {
+        Ok(self
+            .cache
+            .lock()
+            .map_err(|_| CoverError::Http("封面缓存锁损坏".to_string()))?
+            .get(isbn)
+            .cloned())
+    }
+
+    fn put_cached(&self, isbn: &str, cover: &CoverImage) -> Result<(), CoverError> {
         let mut cache = self
             .cache
             .lock()
@@ -99,10 +68,54 @@ impl CoverService {
         if cache.len() >= MAX_CACHE_ENTRIES {
             cache.clear();
         }
-        cache.insert(book.isbn13.clone(), cover.clone());
-
-        Ok(Some(cover))
+        cache.insert(isbn.to_string(), cover.clone());
+        Ok(())
     }
+}
+
+const COVER_TIMEOUT_SECONDS: u64 = 8;
+
+async fn fetch_remote(
+    client: &reqwest::Client,
+    url: &str,
+    is_douban: bool,
+) -> Result<Option<CoverImage>, CoverError> {
+    let mut request = client
+        .get(url)
+        .timeout(Duration::from_secs(COVER_TIMEOUT_SECONDS));
+    if is_douban {
+        request = request.header(header::REFERER, DOUBAN_REFERER);
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|error| CoverError::Http(error.to_string()))?;
+    if response.status() == StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    if !response.status().is_success() {
+        return Err(CoverError::Http(format!("HTTP {}", response.status())));
+    }
+    let content_type = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    if !content_type.starts_with("image/") {
+        return Ok(None);
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| CoverError::Http(error.to_string()))?;
+    if bytes.len() > MAX_COVER_BYTES {
+        return Err(CoverError::TooLarge);
+    }
+    Ok(Some(CoverImage {
+        content_type,
+        bytes: bytes.to_vec(),
+    }))
 }
 
 #[async_trait]

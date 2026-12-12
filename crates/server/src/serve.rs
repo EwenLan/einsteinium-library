@@ -1,0 +1,295 @@
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Context;
+use axum::Router;
+use axum_server::tls_rustls::RustlsConfig;
+use elib_api::ApiState;
+use elib_app::{
+    AuthService, CatalogService, CoverFetcher, LoanService, MetadataCache, MetadataProvider,
+    MetadataService, ReservationService,
+};
+use elib_infra::{
+    CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SqliteBookRepository,
+    SqliteLoanRepository, SqliteMetadataCache, SqliteReservationRepository, SystemClock,
+};
+
+use crate::config::Config;
+use crate::{
+    ServeArgs, banner, build_auth_service, build_http_client, build_router, certgen, embed,
+    firewall, mask_proxy_url, net, open_pool, resolve_config_path,
+};
+
+pub(crate) async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
+    let config = Config::load(&resolve_config_path(&args.config))?;
+    let pool = open_pool(&config).await?;
+    let (direct_client, proxied_client) = build_clients(&config)?;
+    log_proxy(&config);
+    let providers = build_providers(&config, &direct_client, &proxied_client)?;
+    let services =
+        build_services(&config, &pool, providers, direct_client, &proxied_client).await?;
+    let bootstrapped = services.bootstrapped;
+    let tls = certgen::prepare(&config)?;
+    log_tls(&config, &tls);
+
+    let https_enabled = tls.https_enabled;
+    let web_port = firewall::web_port(&config, https_enabled);
+    banner::log_firewall_outcome(firewall::ensure(&config, https_enabled));
+    let state = build_state(&config, services, &tls, web_port);
+    let app = build_router(&config, state);
+    let tls_config = load_tls_config(&config, https_enabled).await?;
+    let listeners = bind_listeners(&config, web_port)?;
+    banner::print_banner(&banner::BannerContext {
+        https_enabled,
+        web_port,
+        home,
+        bootstrapped,
+        tls: &tls,
+        listeners: &listeners,
+    });
+    run_servers(app, tls_config, listeners).await
+}
+
+fn build_clients(config: &Config) -> anyhow::Result<(reqwest::Client, reqwest::Client)> {
+    let timeout = Duration::from_secs(config.metadata.timeout_seconds);
+    let direct = build_http_client(None, timeout)?;
+    let proxied = build_http_client(config.metadata.proxy_url.as_deref(), timeout)?;
+    Ok((direct, proxied))
+}
+
+fn log_proxy(config: &Config) {
+    let configured = config
+        .metadata
+        .proxy_url
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if configured {
+        tracing::info!(
+            proxy = %mask_proxy_url(config.metadata.proxy_url.as_deref().unwrap_or_default()),
+            "Google Books / Open Library 将通过代理访问"
+        );
+    } else {
+        tracing::warn!("未配置 proxy_url，Google Books / Open Library 将直连");
+    }
+}
+
+fn build_providers(
+    config: &Config,
+    direct: &reqwest::Client,
+    proxied: &reqwest::Client,
+) -> anyhow::Result<Vec<Arc<dyn MetadataProvider>>> {
+    let mut providers: Vec<Arc<dyn MetadataProvider>> = Vec::new();
+    for name in &config.metadata.providers {
+        let provider: Arc<dyn MetadataProvider> = match name.as_str() {
+            "douban" => Arc::new(DoubanProvider::new(direct.clone())),
+            "google_books" => Arc::new(GoogleBooksProvider::new(
+                proxied.clone(),
+                config
+                    .metadata
+                    .google_api_key
+                    .clone()
+                    .or_else(|| std::env::var("GOOGLE_BOOKS_API_KEY").ok()),
+            )),
+            "open_library" => Arc::new(OpenLibraryProvider::new(proxied.clone())),
+            other => anyhow::bail!("未知的书目源: {other}"),
+        };
+        providers.push(provider);
+    }
+    if providers.is_empty() {
+        anyhow::bail!("[metadata].providers 为空");
+    }
+    Ok(providers)
+}
+
+struct RuntimeServices {
+    metadata: Arc<MetadataService>,
+    catalog: Arc<CatalogService>,
+    loans: Arc<LoanService>,
+    reservations: Arc<ReservationService>,
+    covers: Arc<dyn CoverFetcher>,
+    auth: Arc<AuthService>,
+    bootstrapped: bool,
+}
+
+async fn build_services(
+    config: &Config,
+    pool: &sqlx::SqlitePool,
+    providers: Vec<Arc<dyn MetadataProvider>>,
+    direct_client: reqwest::Client,
+    proxied_client: &reqwest::Client,
+) -> anyhow::Result<RuntimeServices> {
+    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(pool.clone()));
+    let metadata = Arc::new(MetadataService::new(
+        providers,
+        cache,
+        Arc::new(SystemClock),
+        chrono::Duration::days(config.metadata.cache_ttl_days),
+    ));
+    let covers: Arc<dyn CoverFetcher> =
+        Arc::new(CoverService::new(direct_client, proxied_client.clone()));
+    let book_repository = Arc::new(SqliteBookRepository::new(pool.clone()));
+    let catalog = Arc::new(CatalogService::new(
+        metadata.clone(),
+        book_repository.clone(),
+        Arc::new(SystemClock),
+    ));
+    let loans = Arc::new(LoanService::new(
+        Arc::new(SqliteLoanRepository::new(pool.clone())),
+        book_repository.clone(),
+        Arc::new(SystemClock),
+    ));
+    let reservations = Arc::new(ReservationService::new(
+        Arc::new(SqliteReservationRepository::new(pool.clone())),
+        book_repository,
+        Arc::new(SystemClock),
+    ));
+    let auth = build_auth_service(pool);
+    let bootstrapped = embed::bootstrap_admin_if_needed(&auth).await?;
+    Ok(RuntimeServices {
+        metadata,
+        catalog,
+        loans,
+        reservations,
+        covers,
+        auth,
+        bootstrapped,
+    })
+}
+
+fn log_tls(config: &Config, tls: &certgen::TlsOutcome) {
+    if let Some(note) = &tls.note {
+        tracing::info!(%note, "TLS 证书状态");
+    }
+    if !tls.https_enabled && config.server.enable_https {
+        tracing::warn!("HTTPS 未启用：TLS 证书不可用；手机实时扫码需要 HTTPS");
+    }
+}
+
+fn build_state(
+    config: &Config,
+    services: RuntimeServices,
+    tls: &certgen::TlsOutcome,
+    web_port: u16,
+) -> Arc<ApiState> {
+    let scheme = if tls.https_enabled { "https" } else { "http" };
+    let mobile_url = format!("{scheme}://{}:{web_port}/m/", tls.host);
+    Arc::new(ApiState {
+        metadata: services.metadata,
+        catalog: services.catalog,
+        auth: services.auth,
+        loans: services.loans,
+        reservations: services.reservations,
+        covers: services.covers,
+        version: env!("CARGO_PKG_VERSION"),
+        lan_url: mobile_url,
+        https_enabled: tls.https_enabled,
+        proxy_configured: config
+            .metadata
+            .proxy_url
+            .as_deref()
+            .is_some_and(|value| !value.trim().is_empty()),
+        cookie_secure: config.server.cookie_secure,
+    })
+}
+
+async fn load_tls_config(
+    config: &Config,
+    https_enabled: bool,
+) -> anyhow::Result<Option<RustlsConfig>> {
+    if !https_enabled {
+        return Ok(None);
+    }
+    let cert_path = PathBuf::from(&config.server.cert_path);
+    let key_path = PathBuf::from(&config.server.key_path);
+    let tls_config = RustlsConfig::from_pem_file(&cert_path, &key_path)
+        .await
+        .with_context(|| {
+            format!(
+                "加载 TLS 证书失败: {} / {}",
+                cert_path.display(),
+                key_path.display()
+            )
+        })?;
+    Ok(Some(tls_config))
+}
+
+fn bind_listeners(
+    config: &Config,
+    web_port: u16,
+) -> anyhow::Result<Vec<(SocketAddr, std::net::TcpListener)>> {
+    let bind_ips = net::bind_addresses(&config.server.bind, &config.server.bind_ipv6)?;
+    let mut listeners = Vec::new();
+    for (index, ip) in bind_ips.iter().enumerate() {
+        let addr = SocketAddr::new(*ip, web_port);
+        match std::net::TcpListener::bind(addr) {
+            Ok(listener) => {
+                listener
+                    .set_nonblocking(true)
+                    .with_context(|| format!("设置 {addr} 非阻塞失败"))?;
+                listeners.push((addr, listener));
+            }
+            Err(error) if index == 0 => {
+                return Err(error).with_context(|| format!("监听 {addr} 失败"));
+            }
+            Err(error) => {
+                tracing::warn!(%addr, %error, "附加地址监听失败，已跳过（服务继续在其它地址上运行）");
+            }
+        }
+    }
+    Ok(listeners)
+}
+
+async fn run_servers(
+    app: Router,
+    tls_config: Option<RustlsConfig>,
+    listeners: Vec<(SocketAddr, std::net::TcpListener)>,
+) -> anyhow::Result<()> {
+    let mut tasks = Vec::new();
+    for (addr, listener) in listeners {
+        let app = app.clone();
+        match &tls_config {
+            Some(tls) => tasks.push(spawn_https(addr, listener, tls.clone(), app)),
+            None => tasks.push(spawn_http(addr, listener, app)?),
+        }
+    }
+    for task in tasks {
+        let _ = task.await;
+    }
+    Ok(())
+}
+
+fn spawn_https(
+    addr: SocketAddr,
+    listener: std::net::TcpListener,
+    tls: RustlsConfig,
+    app: Router,
+) -> tokio::task::JoinHandle<()> {
+    tracing::info!(%addr, "HTTPS 监听（管理端 / + 手机端 /m/）");
+    tokio::spawn(async move {
+        match axum_server::from_tcp_rustls(listener, tls) {
+            Ok(server) => {
+                if let Err(error) = server.serve(app.into_make_service()).await {
+                    tracing::error!(%addr, %error, "HTTPS 服务退出");
+                }
+            }
+            Err(error) => tracing::error!(%addr, %error, "HTTPS 服务创建失败"),
+        }
+    })
+}
+
+fn spawn_http(
+    addr: SocketAddr,
+    listener: std::net::TcpListener,
+    app: Router,
+) -> anyhow::Result<tokio::task::JoinHandle<()>> {
+    tracing::info!(%addr, "HTTP 监听（管理端 / + 手机端 /m/）");
+    let listener = tokio::net::TcpListener::from_std(listener)
+        .with_context(|| format!("接管 HTTP {addr} 失败"))?;
+    Ok(tokio::spawn(async move {
+        if let Err(error) = axum::serve(listener, app).await {
+            tracing::error!(%addr, %error, "HTTP 服务退出");
+        }
+    }))
+}

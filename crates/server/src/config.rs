@@ -171,12 +171,15 @@ fn default_providers() -> Vec<String> {
     ]
 }
 
+const DEFAULT_METADATA_TIMEOUT_SECONDS: u64 = 10;
+const DEFAULT_CACHE_TTL_DAYS: i64 = 30;
+
 fn default_timeout() -> u64 {
-    10
+    DEFAULT_METADATA_TIMEOUT_SECONDS
 }
 
 fn default_ttl_days() -> i64 {
-    30
+    DEFAULT_CACHE_TTL_DAYS
 }
 
 #[cfg(test)]

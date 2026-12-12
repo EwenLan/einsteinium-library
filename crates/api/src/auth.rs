@@ -35,6 +35,62 @@ pub struct CanEditBooks(pub AuthContext);
 #[derive(Debug, Clone)]
 pub struct CanExport(pub AuthContext);
 
+fn validate_write_request(
+    parts: &axum::http::request::Parts,
+    context: &AuthContext,
+    lan_url: &str,
+) -> Result<(), ApiError> {
+    if matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
+        return Ok(());
+    }
+    validate_csrf(parts, context)?;
+    validate_origin(parts, lan_url)
+}
+
+fn validate_csrf(
+    parts: &axum::http::request::Parts,
+    context: &AuthContext,
+) -> Result<(), ApiError> {
+    let csrf = parts
+        .headers
+        .get("x-csrf-token")
+        .and_then(|value| value.to_str().ok());
+    if csrf != Some(context.csrf_token.as_str()) {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "AUTH_CSRF_INVALID",
+            "请求校验失败",
+            "缺少或错误的 CSRF token，请刷新页面后重试",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_origin(parts: &axum::http::request::Parts, lan_url: &str) -> Result<(), ApiError> {
+    let Some(origin) = parts
+        .headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return Ok(());
+    };
+    let host = parts
+        .headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    if origin_matches_host(origin, host, lan_url) {
+        return Ok(());
+    }
+    tracing::warn!(%origin, %host, "Origin 与 Host 不匹配，拒绝写请求");
+    Err(ApiError::new(
+        StatusCode::FORBIDDEN,
+        "AUTH_CSRF_INVALID",
+        "请求来源不合法",
+        "跨站请求被拒绝",
+    ))
+}
+
 impl FromRequestParts<Arc<ApiState>> for AuthUser {
     type Rejection = ApiError;
 
@@ -51,42 +107,7 @@ impl FromRequestParts<Arc<ApiState>> for AuthUser {
             .map_err(ApiError::from)?
             .ok_or_else(|| ApiError::unauthorized("会话已过期，请重新登录"))?;
 
-        if !matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS) {
-            let csrf = parts
-                .headers
-                .get("x-csrf-token")
-                .and_then(|value| value.to_str().ok());
-            if csrf != Some(context.csrf_token.as_str()) {
-                return Err(ApiError::new(
-                    StatusCode::FORBIDDEN,
-                    "AUTH_CSRF_INVALID",
-                    "请求校验失败",
-                    "缺少或错误的 CSRF token，请刷新页面后重试",
-                ));
-            }
-
-            if let Some(origin) = parts
-                .headers
-                .get(header::ORIGIN)
-                .and_then(|value| value.to_str().ok())
-            {
-                let host = parts
-                    .headers
-                    .get(header::HOST)
-                    .and_then(|value| value.to_str().ok())
-                    .unwrap_or_default();
-                if !origin_matches_host(origin, host, &state.lan_url) {
-                    tracing::warn!(%origin, %host, "Origin 与 Host 不匹配，拒绝写请求");
-                    return Err(ApiError::new(
-                        StatusCode::FORBIDDEN,
-                        "AUTH_CSRF_INVALID",
-                        "请求来源不合法",
-                        "跨站请求被拒绝",
-                    ));
-                }
-            }
-        }
-
+        validate_write_request(parts, &context, &state.lan_url)?;
         Ok(Self(context))
     }
 }

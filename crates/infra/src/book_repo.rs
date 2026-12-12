@@ -14,6 +14,56 @@ impl SqliteBookRepository {
     }
 }
 
+async fn fetch_search_rows(
+    pool: &SqlitePool,
+    pattern: &str,
+    tag_filter: &str,
+    limit: u32,
+) -> Result<Vec<SqliteRow>, RepositoryError> {
+    sqlx::query(
+        r#"
+            SELECT id, isbn13, title, subtitle, authors_json, publisher, published_year,
+                   pages, price, summary, cover_url, source, status,
+                   total_copies, borrowed_copies, available_copies, reserved_copies,
+                   created_at, updated_at,
+                   COALESCE((SELECT GROUP_CONCAT(tag, char(31)) FROM book_tags
+                             WHERE book_id = books.id), '') AS tags
+            FROM books
+            WHERE status = 'active'
+              AND (
+                title LIKE ? ESCAPE '\'
+                OR authors_json LIKE ? ESCAPE '\'
+                OR isbn13 LIKE ? ESCAPE '\'
+                OR publisher LIKE ? ESCAPE '\'
+                OR EXISTS (
+                    SELECT 1 FROM book_tags bt
+                    WHERE bt.book_id = books.id AND bt.tag LIKE ? ESCAPE '\'
+                )
+              )
+              AND (
+                ? = ''
+                OR EXISTS (
+                    SELECT 1 FROM book_tags bt
+                    WHERE bt.book_id = books.id AND bt.tag = ?
+                )
+              )
+            ORDER BY created_at DESC
+            LIMIT ?
+            "#,
+    )
+    .bind(pattern)
+    .bind(pattern)
+    .bind(pattern)
+    .bind(pattern)
+    .bind(pattern)
+    .bind(tag_filter)
+    .bind(tag_filter)
+    .bind(i64::from(limit))
+    .fetch_all(pool)
+    .await
+    .map_err(db_error)
+}
+
 #[async_trait]
 impl BookRepository for SqliteBookRepository {
     async fn find_by_isbn(&self, isbn13: &str) -> Result<Option<Book>, RepositoryError> {
@@ -125,51 +175,9 @@ impl BookRepository for SqliteBookRepository {
         tag: Option<&str>,
         limit: u32,
     ) -> Result<Vec<Book>, RepositoryError> {
-        let pattern = format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"));
+        let pattern = search_pattern(query);
         let tag_filter = tag.unwrap_or("");
-        let rows = sqlx::query(
-            r#"
-            SELECT id, isbn13, title, subtitle, authors_json, publisher, published_year,
-                   pages, price, summary, cover_url, source, status,
-                   total_copies, borrowed_copies, available_copies, reserved_copies,
-                   created_at, updated_at,
-                   COALESCE((SELECT GROUP_CONCAT(tag, char(31)) FROM book_tags
-                             WHERE book_id = books.id), '') AS tags
-            FROM books
-            WHERE status = 'active'
-              AND (
-                title LIKE ? ESCAPE '\'
-                OR authors_json LIKE ? ESCAPE '\'
-                OR isbn13 LIKE ? ESCAPE '\'
-                OR publisher LIKE ? ESCAPE '\'
-                OR EXISTS (
-                    SELECT 1 FROM book_tags bt
-                    WHERE bt.book_id = books.id AND bt.tag LIKE ? ESCAPE '\'
-                )
-              )
-              AND (
-                ? = ''
-                OR EXISTS (
-                    SELECT 1 FROM book_tags bt
-                    WHERE bt.book_id = books.id AND bt.tag = ?
-                )
-              )
-            ORDER BY created_at DESC
-            LIMIT ?
-            "#,
-        )
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(&pattern)
-        .bind(tag_filter)
-        .bind(tag_filter)
-        .bind(i64::from(limit))
-        .fetch_all(&self.pool)
-        .await
-        .map_err(|error| RepositoryError::Database(error.to_string()))?;
-
+        let rows = fetch_search_rows(&self.pool, &pattern, tag_filter, limit).await?;
         rows.iter().map(row_to_book).collect()
     }
 
@@ -347,82 +355,50 @@ impl BookRepository for SqliteBookRepository {
     }
 }
 
+fn search_pattern(query: &str) -> String {
+    format!("%{}%", query.replace('%', "\\%").replace('_', "\\_"))
+}
+
 fn row_to_book(row: &SqliteRow) -> Result<Book, RepositoryError> {
-    let authors_json: String = row
-        .try_get("authors_json")
-        .map_err(|error| RepositoryError::Database(error.to_string()))?;
+    macro_rules! column {
+        ($name:literal) => {
+            row.try_get($name).map_err(db_error)?
+        };
+    }
+    let authors_json: String = column!("authors_json");
     let authors = serde_json::from_str(&authors_json)
         .map_err(|error| RepositoryError::Database(format!("authors_json 解析失败: {error}")))?;
-
+    let raw_status: String = column!("status");
+    let status = raw_status
+        .parse::<BookStatus>()
+        .map_err(|_| RepositoryError::Database(format!("未知书目状态: {raw_status}")))?;
+    let raw_tags: String = column!("tags");
+    let tags = raw_tags
+        .split('\u{1f}')
+        .filter(|tag| !tag.is_empty())
+        .map(str::to_string)
+        .collect();
     Ok(Book {
-        id: row
-            .try_get("id")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        isbn13: row
-            .try_get("isbn13")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        title: row
-            .try_get("title")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        subtitle: row
-            .try_get("subtitle")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
+        id: column!("id"),
+        isbn13: column!("isbn13"),
+        title: column!("title"),
+        subtitle: column!("subtitle"),
         authors,
-        publisher: row
-            .try_get("publisher")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        published_year: row
-            .try_get("published_year")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        pages: row
-            .try_get("pages")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        price: row
-            .try_get("price")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        summary: row
-            .try_get("summary")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        cover_url: row
-            .try_get("cover_url")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        source: row
-            .try_get("source")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        status: {
-            let raw: String = row
-                .try_get("status")
-                .map_err(|error| RepositoryError::Database(error.to_string()))?;
-            raw.parse::<BookStatus>()
-                .map_err(|_| RepositoryError::Database(format!("未知书目状态: {raw}")))?
-        },
-        total_copies: row
-            .try_get("total_copies")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        borrowed_copies: row
-            .try_get("borrowed_copies")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        available_copies: row
-            .try_get("available_copies")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        reserved_copies: row
-            .try_get("reserved_copies")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        created_at: row
-            .try_get("created_at")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        updated_at: row
-            .try_get("updated_at")
-            .map_err(|error| RepositoryError::Database(error.to_string()))?,
-        tags: {
-            let raw: String = row
-                .try_get("tags")
-                .map_err(|error| RepositoryError::Database(error.to_string()))?;
-            raw.split('\u{1f}')
-                .filter(|tag| !tag.is_empty())
-                .map(str::to_string)
-                .collect()
-        },
+        publisher: column!("publisher"),
+        published_year: column!("published_year"),
+        pages: column!("pages"),
+        price: column!("price"),
+        summary: column!("summary"),
+        cover_url: column!("cover_url"),
+        source: column!("source"),
+        status,
+        total_copies: column!("total_copies"),
+        borrowed_copies: column!("borrowed_copies"),
+        available_copies: column!("available_copies"),
+        reserved_copies: column!("reserved_copies"),
+        created_at: column!("created_at"),
+        updated_at: column!("updated_at"),
+        tags,
     })
 }
 

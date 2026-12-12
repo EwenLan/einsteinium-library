@@ -147,37 +147,40 @@ impl MetadataService {
         let isbn13 = normalize_isbn(raw_isbn)?;
         let now = self.clock.now();
         let cached = self.cache.get(&isbn13).await?;
-
-        if let Some(cached) = &cached
-            && now - cached.fetched_at < self.ttl
-        {
-            return Ok(LookupOutcome {
-                book: cached.book.clone(),
-                cached: true,
-                stale: false,
-            });
+        if let Some(outcome) = fresh_cache(&cached, now, self.ttl) {
+            return Ok(outcome);
         }
+        let result = self.query_providers(&isbn13, now).await;
+        if let Some(outcome) = result.outcome {
+            return Ok(outcome);
+        }
+        if let Some(cached) = cached
+            && !result.responded
+        {
+            tracing::warn!(isbn = %isbn13, "所有书目源失败，返回过期缓存");
+            return Ok(stale_outcome(cached));
+        }
+        Err(result.error(isbn13))
+    }
 
-        let mut any_provider_responded = false;
-        let mut provider_errors = Vec::new();
-
+    async fn query_providers(&self, isbn13: &str, now: DateTime<Utc>) -> ProviderResult {
+        let mut result = ProviderResult::default();
         for provider in &self.providers {
-            match provider.lookup(&isbn13).await {
+            match provider.lookup(isbn13).await {
                 Ok(Some(mut book)) => {
-                    book.isbn13 = isbn13.clone();
+                    book.isbn13 = isbn13.to_string();
                     book.source = provider.name().to_string();
                     if let Err(error) = self.cache.put(&book, now).await {
                         tracing::warn!(%error, isbn = %isbn13, "写入书目缓存失败");
                     }
-                    return Ok(LookupOutcome {
+                    result.outcome = Some(LookupOutcome {
                         book,
                         cached: false,
                         stale: false,
                     });
+                    return result;
                 }
-                Ok(None) => {
-                    any_provider_responded = true;
-                }
+                Ok(None) => result.responded = true,
                 Err(error) => {
                     tracing::warn!(
                         provider = provider.name(),
@@ -185,32 +188,57 @@ impl MetadataService {
                         %error,
                         "书目源查询失败，尝试下一个"
                     );
-                    provider_errors.push(format!("{}: {error}", provider.name()));
+                    result.errors.push(format!("{}: {error}", provider.name()));
                 }
             }
         }
+        result
+    }
+}
 
-        if let Some(cached) = cached
-            && !any_provider_responded
-        {
-            tracing::warn!(isbn = %isbn13, "所有书目源失败，返回过期缓存");
-            return Ok(LookupOutcome {
-                book: cached.book,
-                cached: true,
-                stale: true,
-            });
-        }
+fn fresh_cache(
+    cached: &Option<CachedMetadata>,
+    now: DateTime<Utc>,
+    ttl: Duration,
+) -> Option<LookupOutcome> {
+    let cached = cached.as_ref()?;
+    if now - cached.fetched_at >= ttl {
+        return None;
+    }
+    Some(LookupOutcome {
+        book: cached.book.clone(),
+        cached: true,
+        stale: false,
+    })
+}
 
-        if any_provider_responded {
-            Err(ServiceError::NotFound {
+fn stale_outcome(cached: CachedMetadata) -> LookupOutcome {
+    LookupOutcome {
+        book: cached.book,
+        cached: true,
+        stale: true,
+    }
+}
+
+#[derive(Default)]
+struct ProviderResult {
+    outcome: Option<LookupOutcome>,
+    responded: bool,
+    errors: Vec<String>,
+}
+
+impl ProviderResult {
+    fn error(self, isbn13: String) -> ServiceError {
+        if self.responded {
+            ServiceError::NotFound {
                 isbn13,
-                provider_errors,
-            })
+                provider_errors: self.errors,
+            }
         } else {
-            Err(ServiceError::ProvidersUnavailable {
+            ServiceError::ProvidersUnavailable {
                 isbn13,
-                provider_errors,
-            })
+                provider_errors: self.errors,
+            }
         }
     }
 }

@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 03:30（Asia/Shanghai）
+> 最后更新：2026-12-13 04:10（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -161,8 +161,18 @@
 - macOS/Linux 产物命名含平台与架构：`einsteinium-library-<版本>-<macos|linux>-<x64|arm64>.zip`；`package.json` 新增 `package:unix`。
 - 自检使用随机端口、`public_host=127.0.0.1`、`bind=127.0.0.1`、关闭防火墙写入；校验 9 项运行期资源、已有 config 不被覆盖、`admin/Changeme_123` 登录、`/`、`/m/`、`/setup`、`/api/v1/health` 均 200。
 - 修复远端在非 Windows 上的编译问题：`firewall::ensure` 的 Unix 签名缺少 `https_enabled`，并给 Windows-only 的 console/firewall 代码加 `cfg_attr(not(windows), allow(dead_code))`，使 macOS clippy `-D warnings` 通过。
-- 验证：macOS x64 全流程通过，产物 `dist/einsteinium-library-0.1.0-macos-x64.zip`（7.0 MB，SHA256 `f66b484f90c01f582f69a911d5e6d32a0473f30b6f49958126871aae2a708daa`）；zip 内二进制权限 0755。
+- 验证：macOS x64 全流程通过，产物 `dist/einsteinium-library-0.1.0-macos-x64.zip`（约 6.9 MB）；zip 内二进制权限 0755，SHA256 见同目录 `.sha256` 文件。
 - 尚未在真实 Linux 主机执行；脚本仅使用 POSIX 工具 + `zip`/`curl`/`node`，依赖检查会在启动时明确报错。
+
+### 2.18 第十八段：代码质量门禁与结构整改（2026-12-13）
+
+- 用户要求把 7 条坏味道约束写入 `AGENTS.md` 并立即整改；已新增第 19 节（文件/函数/行宽/参数/魔法数字/圈复杂度/LSP）。
+- 后端结构整改：
+  - `api/lib.rs` 拆为 `books.rs` / `errors.rs` / `health.rs`；`app/auth.rs` 拆为 types/helpers/tests；`server/main.rs` 拆为 banner/serve/setup；`certgen.rs` 拆为 hosts/mobileconfig/tests；`mcp/main.rs` 拆出 tools。
+  - 目前 Rust 源码无 >500 行文件、无 >50 行函数（trait 声明除外）、无 >120 字符行、无 >5 参数函数；`cargo clippy --workspace --all-targets -- -D warnings` 通过，61 个 Rust 测试通过。
+  - 修复远端 Unix `firewall::ensure` 签名，并清理 Windows-only 死代码告警。
+- 前端：mobile CSS 拆为 `styles/base|scanner|screens.css`；Admin/Mobile 主要页面已补具名常量（轮询/防抖/分页/超时等）。`CatalogPanel.tsx` 与 mobile `App.tsx` 仍超过 500 行、组件函数超过 50 行，已登记为 `TASKS.md` M10-13 的剩余项，下一轮继续拆 hooks/子组件。
+- LSP 审计：现有 `MetadataProvider`、`BookRepository`、`UserRepository`、`SessionRepository`、`CoverFetcher`、`PasswordHasher` 与 fake 实现未发现契约不一致；测试 fake 的行为与生产实现一致（找不到返回 `None`，上游错误显式返回错误）。
 
 ## 3. 需求结论（已确认）
 
@@ -265,10 +275,10 @@ pnpm start
 
 ### 7.2 已验证
 
-- `cargo test --workspace`：**28 passed**（domain 9、app 6、infra 10、api 2、mcp 1）。
+- `cargo test --workspace`：**61 passed**（包含上游新增的证书/构建/单端口测试）。
 - `pnpm typecheck`：4 个项目通过。
 - `pnpm build:web`：mobile 约 216 KB gzip、admin 约 350 KB gzip（有 >500 KB chunk 警告，未拆包）。
-- `pnpm check`：fmt、clippy、28 个 Rust 测试、typecheck、9 个 TS 测试全部通过。
+- `pnpm check`：fmt、clippy、61 个 Rust 测试、typecheck、9 个 TS 测试全部通过。
 - API：
   - `9780131103627` 走代理：Google 429 → Open Library 命中，source=open_library；
   - `9780132350884` / `9787115428028` 回退豆瓣，source=douban；

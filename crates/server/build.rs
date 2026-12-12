@@ -11,16 +11,20 @@ use std::path::{Path, PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=ELIB_EMBED_ROOT");
-
     embed_admin_manifest();
+    let root = resolve_root();
+    let entries = collect_entries(&root);
+    write_source(&root, &entries);
+    watch_assets(&root);
+}
 
+fn resolve_root() -> PathBuf {
     let manifest_dir = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR 由 cargo 提供"),
     );
     let root = match std::env::var_os("ELIB_EMBED_ROOT") {
         Some(value) => {
             let path = PathBuf::from(value);
-            // 打包脚本显式指定资源根时，路径写错会静默产出“没资源”的 exe，这里直接失败。
             if !path.is_dir() {
                 panic!("ELIB_EMBED_ROOT 不是目录: {}", path.display());
             }
@@ -28,9 +32,11 @@ fn main() {
         }
         None => manifest_dir.join("..").join(".."),
     };
-    let root = root.canonicalize().unwrap_or(root);
+    root.canonicalize().unwrap_or(root)
+}
 
-    let mut entries: Vec<(String, PathBuf)> = Vec::new();
+fn collect_entries(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut entries = Vec::new();
     collect_file(&root.join("config.toml"), "config.toml", &mut entries);
     collect_dir(
         &root.join("apps/admin-web/dist"),
@@ -43,7 +49,10 @@ fn main() {
         &mut entries,
     );
     entries.sort_by(|a, b| a.0.cmp(&b.0));
+    entries
+}
 
+fn write_source(root: &Path, entries: &[(String, PathBuf)]) {
     let mut source = String::new();
     source.push_str("// 由 crates/server/build.rs 生成，请勿手工编辑。\n");
     source.push_str(&format!(
@@ -51,7 +60,7 @@ fn main() {
         root.to_string_lossy()
     ));
     source.push_str("pub static ASSETS: &[(&str, &[u8])] = &[\n");
-    for (relative, absolute) in &entries {
+    for (relative, absolute) in entries {
         source.push_str(&format!(
             "    ({:?}, include_bytes!({:?})),\n",
             relative,
@@ -59,12 +68,12 @@ fn main() {
         ));
     }
     source.push_str("];\n");
-
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("OUT_DIR 由 cargo 提供"));
     let target = out_dir.join("embedded_assets.rs");
     std::fs::write(&target, source).expect("写入 embedded_assets.rs 失败");
+}
 
-    // 让资源变动能触发重编：目录监听对内部文件递归生效。
+fn watch_assets(root: &Path) {
     for watched in ["config.toml", "apps/admin-web/dist", "apps/mobile-web/dist"] {
         println!("cargo:rerun-if-changed={}", root.join(watched).display());
     }

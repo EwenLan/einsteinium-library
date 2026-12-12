@@ -1,34 +1,24 @@
+mod banner;
 mod certgen;
 mod config;
 mod console;
 mod embed;
 mod firewall;
 mod net;
+mod serve;
+mod setup;
 
-use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use axum::{
-    Router,
-    body::Body,
-    http::{HeaderValue, StatusCode, header},
-    response::{Html, IntoResponse, Response},
-    routing::get,
-};
-use axum_server::tls_rustls::RustlsConfig;
+use axum::{Router, response::Html, routing::get};
 use clap::{Args, Parser, Subcommand};
 use elib_api::ApiState;
-use elib_app::{
-    AuthService, CatalogService, CoverFetcher, LoanService, MetadataCache, MetadataProvider,
-    MetadataService, ReservationService,
-};
+use elib_app::AuthService;
 use elib_infra::{
-    Argon2PasswordHasher, CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider,
-    SqliteBookRepository, SqliteLoanRepository, SqliteMetadataCache, SqliteReservationRepository,
-    SqliteSessionRepository, SqliteUserRepository, SystemClock,
+    Argon2PasswordHasher, SqliteSessionRepository, SqliteUserRepository, SystemClock,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use tower_http::services::{ServeDir, ServeFile};
@@ -126,7 +116,7 @@ async fn main() -> anyhow::Result<()> {
             // 之后所有相对路径都以该目录为基准（开发时就是仓库根，行为不变）。
             let home = embed::prepare().context("准备运行目录失败")?;
             embed::report(&home);
-            serve(args, &home).await
+            serve::serve(args, &home).await
         }
         Command::Admin(args) => {
             let home = embed::prepare().context("准备运行目录失败")?;
@@ -136,351 +126,86 @@ async fn main() -> anyhow::Result<()> {
     }
 }
 
-async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
-    let config_path = resolve_config_path(&args.config);
-    let config = Config::load(&config_path)?;
-    let pool = open_pool(&config).await?;
-
-    let timeout = Duration::from_secs(config.metadata.timeout_seconds);
-    let direct_client = build_http_client(None, timeout)?;
-    let proxied_client = build_http_client(config.metadata.proxy_url.as_deref(), timeout)?;
-
-    let proxy_configured = config
-        .metadata
-        .proxy_url
-        .as_deref()
-        .is_some_and(|value| !value.trim().is_empty());
-    if proxy_configured {
-        tracing::info!(
-            proxy = %mask_proxy_url(config.metadata.proxy_url.as_deref().unwrap_or_default()),
-            "Google Books / Open Library 将通过代理访问"
-        );
-    } else {
-        tracing::warn!("未配置 proxy_url，Google Books / Open Library 将直连");
-    }
-
-    let mut providers: Vec<Arc<dyn MetadataProvider>> = Vec::new();
-    for name in &config.metadata.providers {
-        let provider: Arc<dyn MetadataProvider> = match name.as_str() {
-            "douban" => Arc::new(DoubanProvider::new(direct_client.clone())),
-            "google_books" => Arc::new(GoogleBooksProvider::new(
-                proxied_client.clone(),
-                config
-                    .metadata
-                    .google_api_key
-                    .clone()
-                    .or_else(|| std::env::var("GOOGLE_BOOKS_API_KEY").ok()),
-            )),
-            "open_library" => Arc::new(OpenLibraryProvider::new(proxied_client.clone())),
-            other => anyhow::bail!("未知的书目源: {other}"),
-        };
-        providers.push(provider);
-    }
-    if providers.is_empty() {
-        anyhow::bail!("[metadata].providers 为空");
-    }
-
-    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(pool.clone()));
-    let service = Arc::new(MetadataService::new(
-        providers,
-        cache,
-        Arc::new(SystemClock),
-        chrono::Duration::days(config.metadata.cache_ttl_days),
-    ));
-    let covers: Arc<dyn CoverFetcher> = Arc::new(CoverService::new(direct_client, proxied_client));
-    let book_repository = Arc::new(SqliteBookRepository::new(pool.clone()));
-    let catalog = Arc::new(CatalogService::new(
-        service.clone(),
-        book_repository.clone(),
-        Arc::new(SystemClock),
-    ));
-    let loan_repository = Arc::new(SqliteLoanRepository::new(pool.clone()));
-    let book_repository_for_loans = book_repository.clone();
-    let loans = Arc::new(LoanService::new(
-        loan_repository,
-        book_repository,
-        Arc::new(SystemClock),
-    ));
-    let reservation_repository = Arc::new(SqliteReservationRepository::new(pool.clone()));
-    let reservations = Arc::new(ReservationService::new(
-        reservation_repository,
-        book_repository_for_loans,
-        Arc::new(SystemClock),
-    ));
-    let auth = build_auth_service(&pool);
-    let bootstrapped = embed::bootstrap_admin_if_needed(&auth).await?;
-
-    // TLS：证书缺失时按 config 生成，访问地址（public_host/探测 IP）变化时用原 CA 重签。
-    let tls = certgen::prepare(&config)?;
-    if let Some(note) = &tls.note {
-        tracing::info!(%note, "TLS 证书状态");
-    }
-    let https_enabled = tls.https_enabled;
-    if !https_enabled && config.server.enable_https {
-        tracing::warn!("HTTPS 未启用：TLS 证书不可用；手机实时扫码需要 HTTPS");
-    }
-    let cert_path = PathBuf::from(&config.server.cert_path);
-    let key_path = PathBuf::from(&config.server.key_path);
-
-    // 防火墙放在 TLS 准备之后：单端口模型下要知道"实际"监听的是 https_port 还是 http_port。
-    log_firewall_outcome(firewall::ensure(&config, https_enabled));
-
-    // 监听地址：主地址 + 可选的 IPv6 地址（默认双栈）。
-    let bind_ips = net::bind_addresses(&config.server.bind, &config.server.bind_ipv6)?;
-    let public_host = tls.host.clone();
-    // 单端口：管理端 `/`、手机端 `/m/`、证书页 `/setup` 与 `/api/v1` 全部走同一个协议+端口，
-    // 用路径区分两套页面。启用 HTTPS 时就是 https_port，否则退回 http_port（手机实时扫码会降级）。
-    let web_port = firewall::web_port(&config, https_enabled);
-    let scheme = if https_enabled { "https" } else { "http" };
-    let mobile_url = format!("{scheme}://{public_host}:{web_port}/m/");
-
-    let state = Arc::new(ApiState {
-        metadata: service,
-        catalog,
-        auth,
-        loans,
-        reservations,
-        covers,
-        version: env!("CARGO_PKG_VERSION"),
-        lan_url: mobile_url.clone(),
-        https_enabled,
-        proxy_configured,
-        cookie_secure: config.server.cookie_secure,
-    });
-
-    let app = build_router(&config, state);
-
-    // 单端口的 TLS 配置（HTTP 模式下为 None）。
-    let tls_config = if https_enabled {
-        Some(
-            RustlsConfig::from_pem_file(&cert_path, &key_path)
-                .await
-                .with_context(|| {
-                    format!(
-                        "加载 TLS 证书失败: {} / {}",
-                        cert_path.display(),
-                        key_path.display()
-                    )
-                })?,
-        )
-    } else {
-        None
-    };
-
-    // 为每个监听地址绑定同一个端口：主地址失败直接退出，附加地址失败只告警（例如系统没有 IPv6）。
-    let mut listeners = Vec::new();
-    for (index, ip) in bind_ips.iter().enumerate() {
-        let addr = SocketAddr::new(*ip, web_port);
-        match std::net::TcpListener::bind(addr) {
-            Ok(listener) => {
-                listener
-                    .set_nonblocking(true)
-                    .with_context(|| format!("设置 {addr} 非阻塞失败"))?;
-                listeners.push((addr, listener));
-            }
-            Err(error) if index == 0 => {
-                return Err(error).with_context(|| format!("监听 {scheme}://{addr} 失败"));
-            }
-            Err(error) => {
-                tracing::warn!(%addr, %error, "附加地址监听失败，已跳过（服务继续在其它地址上运行）");
-            }
-        }
-    }
-
-    print_banner(
-        https_enabled,
-        web_port,
-        home,
-        bootstrapped,
-        &tls,
-        &listeners,
-    );
-
-    // 每个地址一个监听任务；任一地址出错都只记录，不影响其它地址。
-    let mut tasks = Vec::new();
-    for (addr, listener) in listeners {
-        let app = app.clone();
-        match &tls_config {
-            Some(tls_config) => {
-                tracing::info!(%addr, "HTTPS 监听（管理端 / + 手机端 /m/）");
-                let tls_config = tls_config.clone();
-                tasks.push(tokio::spawn(async move {
-                    match axum_server::from_tcp_rustls(listener, tls_config) {
-                        Ok(server) => {
-                            if let Err(error) = server.serve(app.into_make_service()).await {
-                                tracing::error!(%addr, %error, "HTTPS 服务退出");
-                            }
-                        }
-                        Err(error) => tracing::error!(%addr, %error, "HTTPS 服务创建失败"),
-                    }
-                }));
-            }
-            None => {
-                tracing::info!(%addr, "HTTP 监听（管理端 / + 手机端 /m/）");
-                let listener = tokio::net::TcpListener::from_std(listener)
-                    .with_context(|| format!("接管 HTTP {addr} 失败"))?;
-                tasks.push(tokio::spawn(async move {
-                    if let Err(error) = axum::serve(listener, app).await {
-                        tracing::error!(%addr, %error, "HTTP 服务退出");
-                    }
-                }));
-            }
-        }
-    }
-
-    for task in tasks {
-        let _ = task.await;
-    }
-
-    Ok(())
-}
-
 fn build_router(config: &Config, state: Arc<ApiState>) -> Router {
-    let admin_dir = PathBuf::from(&config.web.admin_dir);
-    let mobile_dir = PathBuf::from(&config.web.mobile_dir);
-    let admin_index = admin_dir.join("index.html");
-    let mobile_index = mobile_dir.join("index.html");
-
-    if !admin_index.exists() {
-        tracing::warn!(path = %admin_index.display(), "管理端 dist 不存在，请先运行 pnpm build:web");
-    }
-    if !mobile_index.exists() {
-        tracing::warn!(path = %mobile_index.display(), "手机端 dist 不存在，请先运行 pnpm build:web");
-    }
-
-    let mobile_service = ServeDir::new(&mobile_dir).fallback(ServeFile::new(&mobile_index));
-    let admin_service = ServeDir::new(&admin_dir).fallback(ServeFile::new(admin_index));
-
-    let setup_html = Arc::new(build_setup_html(&state));
-    let setup_route = {
-        let html = setup_html.clone();
-        get(move || {
-            let html = html.clone();
-            async move { Html((*html).clone()) }
-        })
-    };
-
-    let ca_path = PathBuf::from(&config.server.ca_path);
-    let ca_route = get(move || {
-        let path = ca_path.clone();
-        async move {
-            download_file(
-                path,
-                "application/x-x509-ca-cert",
-                "einsteinium-library-ca.crt",
-            )
-            .await
-        }
-    });
-
-    let mobileconfig_path = PathBuf::from(&config.server.ca_mobileconfig_path);
-    let mobileconfig_route = get(move || {
-        let path = mobileconfig_path.clone();
-        async move {
-            download_file(
-                path,
-                "application/x-apple-aspen-config",
-                "einsteinium-library-ca.mobileconfig",
-            )
-            .await
-        }
-    });
-
+    let (mobile_service, admin_service) = static_services(config);
+    let setup_router = build_setup_routes(config, state.clone());
     elib_api::router(state)
         .merge(
-            Router::new()
-                .route("/setup", setup_route)
-                .route("/setup/ca.crt", ca_route)
-                .route("/setup/ca.mobileconfig", mobileconfig_route)
+            setup_router
                 .nest_service("/m", mobile_service)
                 .fallback_service(admin_service),
         )
         .layer(TraceLayer::new_for_http())
 }
 
-async fn download_file(
-    path: PathBuf,
-    content_type: &'static str,
-    filename: &'static str,
-) -> Response {
-    match tokio::fs::read(&path).await {
-        Ok(bytes) => {
-            let mut response = Response::new(Body::from(bytes));
-            let headers = response.headers_mut();
-            headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
-            let disposition = format!("attachment; filename=\"{filename}\"");
-            if let Ok(value) = HeaderValue::from_str(&disposition) {
-                headers.insert(header::CONTENT_DISPOSITION, value);
-            }
-            response
-        }
-        Err(error) => {
-            tracing::warn!(%error, path = %path.display(), "读取证书失败");
-            (
-                StatusCode::NOT_FOUND,
-                "证书不存在：确认 [server].ca_path / [tls].auto_generate 配置后重启服务",
-            )
-                .into_response()
-        }
+fn static_services(config: &Config) -> (ServeDir<ServeFile>, ServeDir<ServeFile>) {
+    let admin_dir = PathBuf::from(&config.web.admin_dir);
+    let mobile_dir = PathBuf::from(&config.web.mobile_dir);
+    let admin_index = admin_dir.join("index.html");
+    let mobile_index = mobile_dir.join("index.html");
+    warn_missing_dist(&admin_index);
+    warn_missing_dist(&mobile_index);
+    let mobile_service = ServeDir::new(&mobile_dir).fallback(ServeFile::new(&mobile_index));
+    let admin_service = ServeDir::new(&admin_dir).fallback(ServeFile::new(admin_index));
+    (mobile_service, admin_service)
+}
+
+fn warn_missing_dist(index: &std::path::Path) {
+    if !index.exists() {
+        tracing::warn!(path = %index.display(), "前端 dist 不存在，请先运行 pnpm build:web");
     }
 }
 
-fn build_setup_html(state: &ApiState) -> String {
-    let cert_hint = if state.https_enabled {
-        r#"<p class="ok">HTTPS 已启用，管理端与手机端共用同一个端口（本页就是 <code>/setup</code>）。先装证书，再打开下面的地址。</p>
-<p class="warn">自签证书在安装前会提示“不安全”：先选“高级 → 继续访问”，进到本页装好 CA，之后就不再提示。</p>"#
-    } else {
-        r#"<p class="warn">HTTPS 未启用：手机只能使用拍照识别/手工输入。检查 config.toml 的 [tls] 配置（auto_generate / 证书路径）或删除 certs/ 目录后重启服务。</p>"#
-    };
-
-    format!(
-        r#"<!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Einsteinium Library · 手机扫码设置</title>
-<style>
-  body {{ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; margin: 0; background: #f5f3ee; color: #1f2328; }}
-  main {{ max-width: 680px; margin: 0 auto; padding: 28px 20px 48px; }}
-  h1 {{ font-size: 24px; margin: 0 0 8px; }}
-  p, li {{ line-height: 1.7; }}
-  .card {{ background: #fff; border-radius: 16px; padding: 20px; box-shadow: 0 8px 30px rgba(31,35,40,.08); margin: 18px 0; }}
-  .url {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; background: #f0ede6; padding: 10px 12px; border-radius: 10px; word-break: break-all; }}
-  .ok {{ color: #17663a; }}
-  .warn {{ color: #8a4b00; }}
-  code {{ background: #f0ede6; padding: 2px 6px; border-radius: 6px; }}
-  a.button {{ display: inline-block; background: #1f6f5c; color: #fff; text-decoration: none; padding: 12px 18px; border-radius: 999px; font-weight: 600; margin: 4px 6px 4px 0; }}
-  a.button.secondary {{ background: #fff; color: #1f6f5c; border: 1px solid #1f6f5c; }}
-</style>
-</head>
-<body>
-<main>
-  <h1>手机扫码 · 连接设置</h1>
-  <p>这个页面给手机用。装好证书后，手机浏览器才能调用摄像头实时扫描 ISBN。</p>
-  <div class="card">
-    <h2>1. 安装本地 CA 证书</h2>
-    <p><strong>iOS</strong>：优先下载描述文件，安装后再到 设置 → 通用 → 关于本机 → 证书信任设置 中启用完全信任。</p>
-    <p><a class="button" href="/setup/ca.mobileconfig">iOS 安装描述文件</a></p>
-    <p><strong>Android / 其他</strong>：下载 CA 证书，在 设置 → 安全 → 加密与凭据 → 安装 CA 证书 中导入。</p>
-    <p><a class="button secondary" href="/setup/ca.crt">下载 CA 证书</a></p>
-  </div>
-  <div class="card">
-    <h2>2. 打开扫码端</h2>
-    {cert_hint}
-    <p class="url">{}</p>
-    <p>若无法安装证书，仍可打开该地址并使用“拍照识别”或手工输入 ISBN。</p>
-  </div>
-  <div class="card">
-    <h2>3. 验证</h2>
-    <p>扫描一本书背面的 ISBN 条码（EAN-13），应显示书名、作者、出版社与封面。首次查询会请求外部书目源，之后走本地缓存。</p>
-  </div>
-</main>
-</body>
-</html>"#,
-        state.lan_url
-    )
+fn build_setup_routes(config: &Config, state: Arc<ApiState>) -> Router {
+    let setup_route = setup_page_route(&state);
+    let ca_route = ca_download_route(config);
+    let mobileconfig_route = mobileconfig_download_route(config);
+    Router::new()
+        .route("/setup", setup_route)
+        .route("/setup/ca.crt", ca_route)
+        .route("/setup/ca.mobileconfig", mobileconfig_route)
 }
+
+fn setup_page_route(state: &ApiState) -> axum::routing::MethodRouter {
+    let html = Arc::new(setup::build_setup_html(state));
+    get(move || {
+        let html = html.clone();
+        async move { Html((*html).clone()) }
+    })
+}
+
+fn ca_download_route(config: &Config) -> axum::routing::MethodRouter {
+    let path = PathBuf::from(&config.server.ca_path);
+    get(move || {
+        let path = path.clone();
+        async move {
+            setup::download_file(
+                path,
+                "application/x-x509-ca-cert",
+                "einsteinium-library-ca.crt",
+            )
+            .await
+        }
+    })
+}
+
+fn mobileconfig_download_route(config: &Config) -> axum::routing::MethodRouter {
+    let path = PathBuf::from(&config.server.ca_mobileconfig_path);
+    get(move || {
+        let path = path.clone();
+        async move {
+            setup::download_file(
+                path,
+                "application/x-apple-aspen-config",
+                "einsteinium-library-ca.mobileconfig",
+            )
+            .await
+        }
+    })
+}
+
+const DB_BUSY_TIMEOUT_SECONDS: u64 = 5;
+const DB_MAX_CONNECTIONS: u32 = 5;
 
 async fn open_pool(config: &Config) -> anyhow::Result<sqlx::SqlitePool> {
     let data_dir = PathBuf::from(&config.data.dir);
@@ -493,10 +218,10 @@ async fn open_pool(config: &Config) -> anyhow::Result<sqlx::SqlitePool> {
         .create_if_missing(true)
         .journal_mode(SqliteJournalMode::Wal)
         .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5));
+        .busy_timeout(Duration::from_secs(DB_BUSY_TIMEOUT_SECONDS));
 
     let pool = SqlitePoolOptions::new()
-        .max_connections(5)
+        .max_connections(DB_MAX_CONNECTIONS)
         .connect_with(connect_options)
         .await
         .context("连接 SQLite 失败")?;
@@ -604,141 +329,6 @@ fn mask_proxy_url(raw: &str) -> String {
     match url.port() {
         Some(port) => format!("{}://{host}:{port}", url.scheme()),
         None => format!("{}://{host}", url.scheme()),
-    }
-}
-
-/// 打印防火墙规则处理结果（仅 Windows 会产生 Ensured/Failed）。
-fn log_firewall_outcome(outcome: firewall::FirewallOutcome) {
-    match outcome {
-        firewall::FirewallOutcome::Disabled => {
-            tracing::debug!("已关闭 Windows 防火墙规则管理（[server].manage_firewall = false）");
-        }
-        firewall::FirewallOutcome::Unsupported => {
-            tracing::debug!("非 Windows 平台，跳过防火墙入站规则");
-        }
-        firewall::FirewallOutcome::Ensured {
-            ports,
-            profile,
-            updated,
-        } => {
-            tracing::info!(
-                rule = firewall::RULE_NAME,
-                %ports,
-                %profile,
-                updated,
-                "Windows 入站防火墙规则已就绪"
-            );
-        }
-        firewall::FirewallOutcome::Failed { reason, hint } => {
-            tracing::warn!(
-                %reason,
-                %hint,
-                "未能写入 Windows 入站防火墙规则；若手机无法访问，请按提示以管理员身份运行一次"
-            );
-        }
-
-        firewall::FirewallOutcome::AlreadyApplied { ports, profile } => {
-            tracing::debug!(
-                rule = firewall::RULE_NAME,
-                %ports,
-                %profile,
-                "防火墙规则已是最新（端口/profile 未变），本次不做改动"
-            );
-        }
-    }
-}
-
-fn print_banner(
-    https_enabled: bool,
-    web_port: u16,
-    home: &embed::RuntimeHome,
-    bootstrapped: bool,
-    tls: &certgen::TlsOutcome,
-    listeners: &[(SocketAddr, std::net::TcpListener)],
-) {
-    // 管理端与手机端共用同一个协议+端口，只用路径区分；主地址按 public_host / address_family 选，
-    // 另一族（IPv4 与 IPv6 中的另一个）也打印出来，方便按网络情况挑一个能通的。
-    let scheme = if https_enabled { "https" } else { "http" };
-    let secondary = tls.secondary_host.as_deref();
-    let admin_urls = (
-        format!("{scheme}://{}:{web_port}/", tls.host),
-        secondary.map(|host| format!("{scheme}://{host}:{web_port}/")),
-    );
-    let mobile_urls = (
-        format!("{scheme}://{}:{web_port}/m/", tls.host),
-        secondary.map(|host| format!("{scheme}://{host}:{web_port}/m/")),
-    );
-    let setup_urls = (
-        format!("{scheme}://{}:{web_port}/setup", tls.host),
-        secondary.map(|host| format!("{scheme}://{host}:{web_port}/setup")),
-    );
-
-    println!();
-    println!("  Einsteinium Library · 馆藏管理与扫码采编");
-    println!("  ------------------------------------------------");
-    println!("  管理端:   {}", admin_urls.0);
-    print_extra_url(admin_urls.1.as_deref());
-    println!("  手机端:   {}", mobile_urls.0);
-    print_extra_url(mobile_urls.1.as_deref());
-    println!("  手机设置: {}", setup_urls.0);
-    print_extra_url(setup_urls.1.as_deref());
-    let listening = listeners
-        .iter()
-        .map(|(addr, _)| addr.to_string())
-        .collect::<Vec<_>>()
-        .join("  ");
-    println!("  监听:     {scheme} {listening}（同一端口，按路径区分两套页面）");
-    // 只在真的有控制台时提示：方便用户/支持人员确认"编码到底切没切、颜色会不会被当文字打印"。
-    let console_state = console::state();
-    if console_state.code_page != 0 {
-        println!(
-            "  控制台:   代码页 {}（UTF-8）· ANSI 颜色 {}",
-            console_state.code_page,
-            if console_state.ansi {
-                "可用"
-            } else {
-                "已关闭（控制台不支持 VT 转义）"
-            }
-        );
-    }
-    println!(
-        "  HTTPS:    {}",
-        if https_enabled {
-            "已启用"
-        } else {
-            "未启用（仅拍照/手输）"
-        }
-    );
-    println!("  运行目录: {}", home.dir.display());
-    if home.used_fallback {
-        println!("            （程序目录不可写，已改用用户数据目录；可用 ELIB_HOME 指定）");
-    }
-    if tls.generated {
-        println!(
-            "  证书:     已按当前地址 {} 生成{}",
-            tls.host,
-            if tls.new_ca {
-                "（新建 CA，手机需安装描述文件）"
-            } else {
-                "（沿用原 CA）"
-            }
-        );
-    }
-    if bootstrapped {
-        println!(
-            "  初始账号: {} / {}（请立即修改密码）",
-            elib_app::BOOTSTRAP_ADMIN_USERNAME,
-            elib_app::BOOTSTRAP_ADMIN_PASSWORD
-        );
-    }
-    println!("  提示:     手机与电脑需在同一 Wi-Fi；首次查询需能访问书目源。");
-    println!();
-}
-
-/// 打印"另一族地址"那一行（与上一行的标签缩进对齐）。
-fn print_extra_url(url: Option<&str>) {
-    if let Some(url) = url {
-        println!("            {url}");
     }
 }
 
