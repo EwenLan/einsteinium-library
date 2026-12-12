@@ -137,6 +137,28 @@ body {
   font-size: 12px;
 }
 
+/* 馆藏 / 操作列收窄后：缩小内边距，让标签与按钮在窄列里排成两行而不换行断字。 */
+.holdings-cell .ant-tag {
+  margin-inline-end: 0;
+  padding-inline: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.tag-cell .ant-tag {
+  margin-inline-end: 0;
+}
+
+.row-actions .ant-btn {
+  padding-inline: 8px;
+  white-space: nowrap;
+}
+
+/* 窄列里不要把「2027/1/12 到期」从中间折断。 */
+.nowrap {
+  white-space: nowrap;
+}
+
 .modal-note.ant-typography {
   margin-bottom: 0;
   color: #7a827e;

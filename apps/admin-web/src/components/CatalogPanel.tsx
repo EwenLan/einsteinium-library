@@ -477,6 +477,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
 
   const columns: TableColumnsType<BookListItem> = [
     {
+      // 图书列不设宽度：其余列收窄后，剩余空间全部给书名/作者，长标题更容易读。
       title: "图书",
       key: "title",
       render: (_, record) => (
@@ -491,7 +492,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     {
       title: "ISBN",
       dataIndex: "isbn13",
-      width: 145,
+      width: 132,
       render: (value: string) => (
         <Text code className="isbn-cell">
           {value}
@@ -501,7 +502,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     {
       title: "出版",
       key: "publisher",
-      width: 160,
+      width: 148,
       render: (_, record) => (
         <div>
           <div>{record.publisher ?? "—"}</div>
@@ -512,9 +513,9 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     {
       title: "类型标签",
       dataIndex: "tags",
-      width: 150,
+      width: 128,
       render: (value: string[]) => (
-        <Space size={4} wrap>
+        <Space size={4} wrap className="tag-cell">
           {value.length === 0 ? (
             <Text type="secondary">—</Text>
           ) : (
@@ -524,11 +525,18 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
       ),
     },
     {
-      title: "馆藏 / 可借 / 借出 / 保留",
+      // 列变窄后表头会在词中间断行，这里主动断成两行（标签本身已带"馆藏/可借/借出/保留"字样）。
+      title: (
+        <>
+          馆藏 / 可借
+          <br />
+          借出 / 保留
+        </>
+      ),
       key: "holdings",
-      width: 250,
+      width: 176,
       render: (_, record) => (
-        <div>
+        <div className="holdings-cell">
           <Space size={4} wrap>
             <Tag>馆藏 {record.total_copies}</Tag>
             <Tag color={record.available_copies > 0 ? "green" : "default"}>
@@ -543,18 +551,19 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
           </Space>
           {record.active_loans.length > 0 && (
             <div className="cell-sub">
-              在借：
-              {record.active_loans
-                .map((loan) => `${loan.borrower_name}（${formatDate(loan.due_at)} 到期）`)
-                .join("、")}
+              {record.active_loans.map((loan) => (
+                <div key={loan.id}>
+                  在借：{loan.borrower_name} ·{" "}
+                  <span className="nowrap">{formatDate(loan.due_at)} 到期</span>
+                </div>
+              ))}
             </div>
           )}
           {record.active_reservations.length > 0 && (
             <div className="cell-sub">
-              保留：
-              {record.active_reservations
-                .map((reservation) => reservation.holder_name)
-                .join("、")}
+              {record.active_reservations.map((reservation) => (
+                <div key={reservation.id}>保留：{reservation.holder_name}</div>
+              ))}
             </div>
           )}
         </div>
@@ -563,13 +572,13 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     {
       title: "操作",
       key: "actions",
-      width: canEditCatalog || canCirculate ? 320 : 80,
+      width: canEditCatalog || canCirculate ? 220 : 80,
       render: (_, record) => {
         if (!canEditCatalog && !canCirculate) {
           return <Text type="secondary">仅查询</Text>;
         }
         return (
-          <Space size="small" wrap>
+          <Space size={[6, 6]} wrap className="row-actions">
             {canEditCatalog && (
               <Button
                 size="small"
@@ -785,7 +794,7 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
           dataSource={books}
           pagination={{ pageSize: 10, hideOnSinglePage: true }}
           locale={{ emptyText: "没有找到书目" }}
-          scroll={{ x: 980 }}
+          scroll={{ x: 1040 }}
         />
       </Card>
 
