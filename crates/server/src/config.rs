@@ -42,6 +42,9 @@ pub struct ServerConfig {
     /// 仅 Windows：入站规则生效的网络配置文件（`any` / `private,domain` / `public` …）。
     #[serde(default = "default_firewall_profile")]
     pub firewall_profile: String,
+    /// 仅 Windows：写规则需要管理员时是否弹 UAC 提权（只提权写规则的那一步，服务本身仍以普通用户运行）。
+    #[serde(default = "default_true")]
+    pub firewall_prompt_uac: bool,
 }
 
 /// TLS 证书生成参数。

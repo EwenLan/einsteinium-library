@@ -1283,13 +1283,30 @@ Windows 默认拦截未放行的入站连接，表现为"本机浏览器能开�
 | 触发条件 | `[server].manage_firewall = true`（默认）。**仅 Windows 编译**；Linux/macOS 的 `ensure` 直接返回 `Unsupported`，不执行任何命令、不产生副作用 |
 | 规则 | 固定名 `Einsteinium Library`，`dir=in action=allow protocol=TCP`，`localport` = `http_port`（HTTPS 开启时再 `,https_port`），`profile` = `[server].firewall_profile` |
 | 幂等 | 先 `netsh advfirewall firewall show rule name=...`：退出码 0 视为已存在，用 `set rule ... new localport/profile/enable=yes` 刷新（改端口能跟上）；否则 `add rule` |
-| 权限 | 写规则需要管理员。非管理员时只打一条 WARN（含 `netsh` 原文原因）并附**可直接复制**的命令，服务照常启动 |
+| 权限 | 写规则需要管理员。**服务本身仍以普通用户运行**，只有"写规则"这一步通过 UAC 提权（见下） |
 | 无黑框 | 调用 `netsh` 时加 `CREATE_NO_WINDOW`，双击启动不会闪控制台 |
 | 参数传递 | 按 argv 逐个传（不拼命令行字符串），规则名/描述里的空格与引号不会被拆错 |
 
 默认 `firewall_profile = "any"`：Windows 常把陌生 Wi-Fi 标为"公用网络"，只放行专用/域会让手机连不上；只在自己信任的网络里用，或改成 `private,domain` 收窄。
 
-`netsh` 选择理由：所有 Windows 版本自带、无需新依赖、无 COM/服务依赖；纯函数（端口列表、`netsh` 参数、profile 规范化、手工命令）都有单测，实际命令只在 Windows 上执行。
+#### UAC 提权（`[server].firewall_prompt_uac = true`，默认）
+
+写防火墙规则必须管理员，但**不让整个服务以管理员身份运行**（它监听网络、解析 HTTP、持有数据库）。
+流程如下（`firewall::ensure`）：
+
+1. **先就地尝试** `netsh add/set`：如果用户本来就是"以管理员身份运行"启动的，这一步就成功，**不会弹 UAC**；
+2. 失败且允许提示 → `ShellExecuteW(NULL, "runas", 当前 exe, "firewall-apply --ports … --profile … --nonce …", …, SW_HIDE)`
+   拉起一个**只写规则**的提权子进程；UAC 对话框由系统弹出，取消则 `ShellExecuteW` 返回 ≤ 32，直接降级；
+3. 提权子进程（隐藏子命令 `firewall-apply`，不在 `--help` 中展示）只执行一次 `netsh`，不释放资源、不读配置、不建库；
+4. **结果校验**：父进程给本次写入生成一个 8 位随机 `nonce`，子进程把它写进规则描述；父进程轮询
+   `netsh show rule` 的输出里是否出现该 `nonce`（字节匹配，与界面语言无关）。
+   这样即使本次只是"更新已有规则且端口没变"，也能确认提权子进程真的执行成功，而不是"看起来成功"；
+5. 8 秒内没有出现 `nonce` → 记 WARN 并给出可复制的 `netsh` 命令，服务照常启动（不阻断）。
+
+`firewall_prompt_uac = false` 时跳过第 2~5 步，退化为"只警告 + 提示手工执行"。
+安全上只提权了一个执行固定 `netsh` 命令的子进程，且它不写任何用户可控制的路径（避免提权进程的任意文件写入面）。
+
+`netsh` 选择理由：所有 Windows 版本自带、无需新依赖、无 COM/服务依赖；纯函数（端口列表、`netsh` 参数、profile 规范化、`--ports` 解析、nonce 生成、手工命令）都有单测，实际命令与 UAC 只在 Windows 上执行。
 
 ## 13. 错误码
 

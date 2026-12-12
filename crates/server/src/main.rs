@@ -50,6 +50,22 @@ enum Command {
     Serve(ServeArgs),
     /// 管理员账号维护（首次初始化、重置密码）
     Admin(AdminArgs),
+    /// 内部使用：以管理员身份写入防火墙规则（由主进程通过 UAC 调起，不要手工执行）
+    #[command(name = "firewall-apply", hide = true)]
+    FirewallApply(FirewallApplyArgs),
+}
+
+#[derive(Args)]
+struct FirewallApplyArgs {
+    /// 要放行的 TCP 端口，逗号分隔
+    #[arg(long)]
+    ports: String,
+    /// 生效的网络配置文件（any / private,domain …）
+    #[arg(long, default_value = "any")]
+    profile: String,
+    /// 一次性标记：写进规则描述，供未提权的父进程确认本次写入成功
+    #[arg(long)]
+    nonce: String,
 }
 
 #[derive(Args)]
@@ -114,17 +130,27 @@ async fn main() -> anyhow::Result<()> {
     // 先解析 CLI：`--help` / `--version` 由 clap 直接结束，不应该顺手往当前目录释放资源。
     let cli = Cli::parse();
 
-    // 发行版：首次运行把内置的 config.toml / 前端静态资源释放到运行目录，
-    // 之后所有相对路径都以该目录为基准（开发时就是仓库根，行为不变）。
-    let home = embed::prepare().context("准备运行目录失败")?;
-    embed::report(&home);
-
     match cli
         .command
         .unwrap_or_else(|| Command::Serve(ServeArgs::default()))
     {
-        Command::Serve(args) => serve(args, &home).await,
-        Command::Admin(args) => admin(args).await,
+        // 提权子进程只写防火墙规则：不释放资源、不读配置、不建库。
+        Command::FirewallApply(args) => {
+            firewall::apply(&args.ports, &args.profile, &args.nonce)?;
+            Ok(())
+        }
+        Command::Serve(args) => {
+            // 发行版：首次运行把内置的 config.toml / 前端静态资源释放到运行目录，
+            // 之后所有相对路径都以该目录为基准（开发时就是仓库根，行为不变）。
+            let home = embed::prepare().context("准备运行目录失败")?;
+            embed::report(&home);
+            serve(args, &home).await
+        }
+        Command::Admin(args) => {
+            let home = embed::prepare().context("准备运行目录失败")?;
+            embed::report(&home);
+            admin(args).await
+        }
     }
 }
 
@@ -571,12 +597,14 @@ fn log_firewall_outcome(outcome: firewall::FirewallOutcome) {
             ports,
             profile,
             updated,
+            elevated,
         } => {
             tracing::info!(
                 rule = firewall::RULE_NAME,
                 %ports,
                 %profile,
                 updated,
+                elevated,
                 "Windows 入站防火墙规则已就绪"
             );
         }
@@ -585,6 +613,14 @@ fn log_firewall_outcome(outcome: firewall::FirewallOutcome) {
                 %reason,
                 %hint,
                 "未能写入 Windows 入站防火墙规则；若手机无法访问，请按提示以管理员身份运行一次"
+            );
+        }
+        firewall::FirewallOutcome::RequestedElevation { ports, profile } => {
+            tracing::info!(
+                rule = firewall::RULE_NAME,
+                %ports,
+                %profile,
+                "已请求 UAC 授权写防火墙规则；请在弹窗中确认，结果会随后写入日志"
             );
         }
     }

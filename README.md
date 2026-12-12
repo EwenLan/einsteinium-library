@@ -60,13 +60,16 @@ pwsh -File scripts/publish.ps1 -Version 0.2.0    # 可选：指定包名版本
 - `[server].public_host`：手机访问用的地址（IP 或主机名），留空 = 自动探测本机 IP；
   它同时决定证书 SAN、二维码与 `/setup` 页 URL；
 - `[tls].auto_generate`（默认 `true`）/ `regenerate_on_ip_change`（默认 `true`）：见 [DESIGN.md](DESIGN.md) 12.2；
-- `[server].manage_firewall`（默认 `true`，**仅 Windows**）/ `firewall_profile`（默认 `any`）：
-  启动时自动写入入站规则放行 HTTP/HTTPS 端口，需要管理员身份；非管理员只提示、不影响启动（见 DESIGN 12.5）；
+- `[server].manage_firewall`（默认 `true`，**仅 Windows**）/ `firewall_profile`（默认 `any`）/
+  `firewall_prompt_uac`（默认 `true`）：启动时自动写入入站规则放行 HTTP/HTTPS 端口；
+  写规则需要管理员，程序只为这一步弹 UAC（服务本身仍以普通用户运行，见 DESIGN 12.5）；
 - `[server].cookie_secure` 默认 `false`（当前版本同时提供 HTTP 管理端）；只走 HTTPS 时建议 `true`；
 - 数据库：`data/elib.db`；证书：`certs/elib-ca.crt`、`certs/elib-cert.pem`、`certs/elib-key.pem`。
 
-Windows 第一次部署建议右键「以管理员身份运行」一次，让程序写入防火墙规则（规则名 `Einsteinium Library`）。
-如果只提示未写入，可以手工执行程序日志里给出的那条 `netsh advfirewall firewall add rule ...`。
+Windows 首次启动会弹一次 UAC 询问，同意后规则（名 `Einsteinium Library`）写入，之后启动不再询问。
+如果你点了取消、或系统策略不允许，程序只打印一条警告并给出可直接复制的 `netsh ... add rule` 命令，
+不影响服务运行（只是手机可能连不上）。把 `[server].firewall_prompt_uac` 设为 `false` 可关闭弹窗，
+`manage_firewall = false` 则完全交给系统/运维处理。
 
 Windows 双击启动时，程序会把控制台的输出代码页切到 UTF-8（65001），所以中文不会再出现乱码；
 如果仍显示成方块，那是控制台字体的问题（在窗口属性里换成 `Consolas`/`新宋体` 即可），与编码无关。
