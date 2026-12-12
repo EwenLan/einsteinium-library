@@ -4,23 +4,20 @@
     构建并打包 Einsteinium Library 的发行版可执行文件（单文件 exe）。
 
 .DESCRIPTION
-    发行版把三类资源编进 exe，运行时（首次）释放到“运行目录”，因此交付物只有一个可执行文件：
+    发行版把资源编进 exe，运行时（首次）释放到“运行目录”，因此交付物只有一个可执行文件：
 
       1. 前端：`apps/admin-web/dist`、`apps/mobile-web/dist`（先 pnpm build:web）
       2. 配置：发行版专用 `config.toml`（清空开发机的代理与 Google API key）
-      3. 证书：本次发行重新生成的 CA + 服务器证书（`scripts/gen-cert.ps1 -ForceNewCa`）
 
-    打包后再做一次真机无关的自检：把 exe 拷到空目录运行，确认资源释放、SQLite 初始化，
-    并用 `admin / Changeme_123` 走一次真实登录接口。任何一步失败都立即中止。
+    证书不再内嵌：程序首次启动时按 `[tls]` 配置自动生成 P-256 自签 CA + 服务器证书
+    （`auto_generate`），访问地址变化时用原 CA 重签。这样每台机器有自己的私钥。
+
+    打包后再做一次真机无关的自检：把 exe 拷到空目录、**不带任何参数**运行，确认资源释放、
+    证书自动生成、SQLite 初始化，并用 `admin / Changeme_123` 走一次真实登录接口。
+    任何一步失败都立即中止。
 
 .PARAMETER Version
     写入包名的版本号；默认取 `Cargo.toml` 中 `[workspace.package] version`。
-
-.PARAMETER LanIp
-    写入证书 SAN 的局域网 IPv4（手机访问用）。不传则由 gen-cert.ps1 自动探测。
-
-.PARAMETER KeepCa
-    复用已有 CA（默认每次发行重新生成 CA；换 CA 后手机需重新安装描述文件）。
 
 .PARAMETER SkipTests
     跳过 `cargo test --workspace`（只建议在已经跑过全量检查时使用）。
@@ -35,16 +32,14 @@
     pwsh -File scripts/publish.ps1
 
 .EXAMPLE
-    pwsh -File scripts/publish.ps1 -LanIp 192.168.1.20 -Version 0.2.0
+    pwsh -File scripts/publish.ps1 -Version 0.2.0
 
 .EXAMPLE
-    pwsh -File scripts/publish.ps1 -KeepCa -SkipTests -SkipSmokeTest
+    pwsh -File scripts/publish.ps1 -SkipTests -SkipSmokeTest
 #>
 [CmdletBinding()]
 param(
     [string]$Version,
-    [string]$LanIp,
-    [switch]$KeepCa,
     [switch]$SkipTests,
     [switch]$SkipSmokeTest,
     [string]$OutputDir
@@ -193,31 +188,7 @@ foreach ($index in @($adminIndex, $mobileIndex)) {
 }
 
 # ---------------------------------------------------------------------------
-# 3. 生成本次发行的证书（会被编进 exe）
-# ---------------------------------------------------------------------------
-
-Write-Step '生成本次发行的 TLS 证书'
-# 注意：数组 splat 只会按位置传参，'-ForceNewCa' 会被当成位置参数值；
-# 这里用哈希表 splat 才能按名称绑定开关参数。
-$certParams = @{}
-if (-not $KeepCa) {
-    $certParams['ForceNewCa'] = $true
-}
-if ($LanIp) {
-    $certParams['LanIp'] = $LanIp
-}
-& (Join-Path $PSScriptRoot 'gen-cert.ps1') @certParams
-$certFiles = 'elib-ca.crt', 'elib-ca.key', 'elib-cert.pem', 'elib-key.pem', 'elib-ca.mobileconfig'
-foreach ($name in $certFiles) {
-    $path = Join-Path $root "certs/$name"
-    if (-not (Test-Path -LiteralPath $path)) {
-        throw "证书文件缺失: $path"
-    }
-}
-Write-Ok "证书已就绪（$(($certFiles | ForEach-Object { $_ }) -join ', ')）"
-
-# ---------------------------------------------------------------------------
-# 4. 全量测试
+# 3. 全量测试
 # ---------------------------------------------------------------------------
 
 if ($SkipTests) {
@@ -232,7 +203,7 @@ if ($SkipTests) {
 # 5. 组装嵌入根并编译 release
 # ---------------------------------------------------------------------------
 
-Write-Step '编译 release（内嵌 config.toml / certs / 前端资源）'
+Write-Step '编译 release（内嵌 config.toml / 前端资源）'
 $stage = Join-Path $OutputDir '.embed-root'
 if (Test-Path -LiteralPath $stage) {
     Remove-Item -LiteralPath $stage -Recurse -Force
@@ -249,14 +220,13 @@ $releaseConfig = $releaseConfig -replace '(?m)^google_api_key\s*=.*$', 'google_a
     [System.Text.UTF8Encoding]::new($false)
 )
 
-Copy-Item -LiteralPath (Join-Path $root 'certs') -Destination (Join-Path $stage 'certs') -Recurse
 foreach ($app in 'admin-web', 'mobile-web') {
     $target = Join-Path $stage "apps/$app/dist"
     New-Item -ItemType Directory -Path $target -Force | Out-Null
     Copy-Item -Path (Join-Path $root "apps/$app/dist/*") -Destination $target -Recurse -Force
 }
 Write-Note "嵌入根: $stage"
-Write-Note ("配置: proxy_url 已清空；文件 {0} 个（certs + 前端）" -f ((Get-ChildItem -LiteralPath $stage -Recurse -File).Count))
+Write-Note ("配置: proxy_url 已清空；文件 {0} 个（config + 前端，证书运行期生成）" -f ((Get-ChildItem -LiteralPath $stage -Recurse -File).Count))
 
 $previousEmbedRoot = $env:ELIB_EMBED_ROOT
 $env:ELIB_EMBED_ROOT = $stage
@@ -295,14 +265,14 @@ Einsteinium Library $Version ($architecture)
 ================================================
 
 一、启动
-  1. 把本目录（或单个 exe）放到要当服务器的电脑上，双击 einsteinium-library.exe，
-     或在命令行执行：einsteinium-library.exe serve
-  2. 首次运行会在“运行目录”释放内置资源：
-       config.toml
-       certs\elib-ca.crt / elib-ca.key / elib-cert.pem / elib-key.pem / elib-ca.mobileconfig
-       apps\admin-web\dist\ 与 apps\mobile-web\dist\
+  1. 把 exe 放到要当服务器的电脑上，双击 einsteinium-library.exe 即可（不需要任何参数）。
+     命令行等价写法：einsteinium-library.exe serve
+  2. 首次运行会在“运行目录”自动准备：
+       config.toml（内置默认值，之后可改）
+       certs\ 下的 P-256 自签 CA 与服务器证书、iOS 描述文件（首次启动自动生成）
+       apps\admin-web\dist\ 与 apps\mobile-web\dist\（内置前端）
        data\elib.db（SQLite，自动创建并迁移）
-  3. 终端会打印管理端地址：http://127.0.0.1:8787/
+  3. 浏览器打开终端里打印的管理端地址：http://127.0.0.1:8787/
 
 二、首次登录（自动创建，务必立即改密码）
   用户名: admin
@@ -318,22 +288,26 @@ Einsteinium Library $Version ($architecture)
   3. 再打开 https://<局域网IP>:8443/m/ ，即可实时扫码。
      装不了证书也可以继续用“拍照识别”或手工输入 ISBN。
 
-四、常用调整
-  - 改端口 / 关 HTTPS / 加代理：编辑运行目录下的 config.toml，重启程序。
+四、常用调整（config.toml）
+  - 手机该用哪个地址：改 [server].public_host 填局域网 IP；留空 = 自动探测本机 IP。
+    它同时决定证书里写入的地址、二维码与 /setup 页里的 URL。
+  - 换网络 / IP 变了：只要 [tls].regenerate_on_ip_change = true（默认），
+    重启程序会自动用原 CA 重签服务器证书，手机不用重新装证书。
+  - 想用外部 CA 签发的证书：[tls].auto_generate = false，并把证书放到
+    [server].cert_path / key_path 指定的位置（此时程序不生成、不探测、不重签）。
+  - 改端口 / 关 HTTPS / 加代理：直接编辑 config.toml，重启程序。
   - 指定运行目录：设置环境变量 ELIB_HOME=<目录>。
   - 运行目录不可写（例如放在 Program Files）时，程序自动改用
     %LOCALAPPDATA%\EinsteiniumLibrary，终端会打印实际路径。
 
 五、升级与恢复
   - 升级：直接替换 einsteinium-library.exe。已存在的 config.toml / certs / data 不会被覆盖。
-  - 想恢复内置的证书或前端资源：删掉对应的 certs\ 或 apps\ 目录后重新启动。
-  - 证书里的局域网 IP 是打包时的值；换网络后手机端 HTTPS 会提示证书不匹配，
-    需要在服务器机器上重新生成证书（仓库里的 scripts/gen-cert.ps1 或 gen-cert.sh），
-    或用 ELIB_HOME 指向一个用新证书的目录。
+  - 证书坏了或想换一套：删掉 certs\ 目录后重新启动（会生成新 CA，手机需重新安装描述文件）。
+  - 前端资源被改坏：删掉 apps\ 目录后重新启动即可恢复内置版本。
 
 六、数据与备份
   - 数据库：<运行目录>\data\elib.db（另有 -wal / -shm，备份时请一并复制或先停止程序）。
-  - 证书私钥只应该留在服务器本机；不要随备份外传。
+  - 证书私钥（certs\elib-ca.key 等）只应该留在服务器本机；不要随备份外传。
 "@
 [System.IO.File]::WriteAllText($readmePath, $readme, [System.Text.UTF8Encoding]::new($true))
 
@@ -380,8 +354,8 @@ if ($SkipSmokeTest) {
 
     $stdoutLog = Join-Path $smokeDir 'server.stdout.log'
     $stderrLog = Join-Path $smokeDir 'server.stderr.log'
+    # 关键：不带任何参数启动（模拟双击 exe），验证默认即为 serve 模式。
     $process = Start-Process -FilePath $smokeExe `
-        -ArgumentList @('serve', '--config', 'config.toml') `
         -WorkingDirectory $smokeDir `
         -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
@@ -431,10 +405,10 @@ if ($SkipSmokeTest) {
         foreach ($relative in $expected) {
             $path = Join-Path $smokeDir $relative
             if (-not (Test-Path -LiteralPath $path)) {
-                throw "缺少释放出来的文件: $relative"
+                throw "缺少运行期生成 / 释放的文件: $relative"
             }
         }
-        Write-Ok "内置资源已释放（$($expected.Count) 项）"
+        Write-Ok "运行期资源已就绪（$($expected.Count) 项，含自动生成的证书）"
 
         if (-not (Select-String -LiteralPath (Join-Path $smokeDir 'config.toml') -Pattern "http_port = $httpPort" -Quiet)) {
             throw '已存在的 config.toml 被内置配置覆盖了'
@@ -444,7 +418,7 @@ if ($SkipSmokeTest) {
         $httpsUrl = "https://127.0.0.1:$httpsPort/api/v1/health"
         try {
             $httpsHealth = Invoke-WebRequest $httpsUrl -SkipCertificateCheck -TimeoutSec 5
-            Write-Ok "HTTPS 可用: $($httpsHealth.StatusCode)（内嵌证书）"
+            Write-Ok "HTTPS 可用: $($httpsHealth.StatusCode)（运行期生成的 P-256 证书）"
         } catch {
             Write-Note "HTTPS 检查跳过：$($_.Exception.Message)"
         }

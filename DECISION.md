@@ -701,6 +701,39 @@
 
 ---
 
+## ADR-049 运行期生成 P-256 证书、`public_host` 作为单一事实源、无子命令默认 serve
+
+- **状态**：Accepted
+- **日期**：2026-12-10
+- **背景**：
+  - ADR-048 把证书编进了 exe，导致**同一版本的所有安装共用同一套私钥**，而且 SAN 里是打包机的局域网 IP，换网络/换机器即失效。
+  - 手机端只需要局域网 IP（DNS 名在 Android 上解析不可靠），但"证书里的地址"和"二维码给出的地址"原先来自两处独立探测，可能不一致。
+  - 发行版双击 exe 时只打印帮助，管理员必须先开命令行敲 `serve`，不符合"交付给非技术管理员"的目标。
+- **决策**：
+  - 证书改由 `crates/server/src/certgen.rs` 在启动时生成：**P-256 / ECDSA-SHA256**（`rcgen` 0.14 + `ring`，与 rustls 同一加密后端，不引入原生构建依赖）；CA 10 年、服务器证书 825 天；仅 `certs/` 缺失时写文件。
+  - `[server].public_host` 是**单一事实源**：空 = 自动探测本机局域网 IPv4；非空则原样使用（容错去掉协议/端口/路径）。它同时决定证书 SAN、`/api/v1/health` 的 `lan_url`、二维码与 `/setup` 页 URL。SAN 固定为 `localhost` + `127.0.0.1` + `public_host`（IP 或 DNS），不再写 `<hostname>.local`。
+  - `[tls].auto_generate`（默认 true）与 `[tls].regenerate_on_ip_change`（默认 true）：
+    - 生成只针对缺失文件；已存在的外部证书一律不覆盖；
+    - 开启重签时，启动过程用原 CA 重签"缺当前地址/已过期/无法解析"的服务器证书，CA 不变 → 手机无需重新安装描述文件；
+    - `auto_generate = false` 时完全不探测地址、不生成、不重签，只按路径读外部证书。
+  - 新增 `[server].ca_key_path`（默认 `certs/elib-ca.key`）：重签叶证书必须能读到 CA 私钥。
+  - CLI 的 `command` 改为 `Option<Command>`，缺省即 `serve`；`ServeArgs` 手写 `Default`（`config.toml`）。因此**双击 exe 不需要任何参数**。
+  - 证书不再内嵌（`build.rs` 只嵌 `config.toml` + 两个前端 `dist`），`scripts/publish.ps1` 去掉"生成证书"步骤与 `-LanIp`/`-KeepCa` 参数；自检改为**不带参数**启动并验证证书运行期生成。
+- **后果**：
+  - 每台机器有自己的 CA 与私钥，私钥不随发布物分发；换 IP 只需重启（自动重签叶证书）。
+  - 首次部署多一次"生成 CA"（毫秒级），手机仍需安装一次 `mobileconfig`。
+  - 旧版脚本生成的 **RSA** CA 私钥无法被 rcgen（ring）用于续签：此时保留原证书并提示，删掉 `certs/` 即可切换到 P-256。
+  - 依赖增加 `rcgen`、`x509-parser`（均为纯 Rust、permissive 许可），release 二进制增大约 0.5 MB。
+  - 证书里不再有 `<hostname>.local`，用主机名访问手机端将不再被证书覆盖（按用户决定：手机主线走 IP）。
+- **被否方案**：
+  - 继续内嵌证书（共用私钥、IP 固化）。
+  - 用 `aws-lc-rs` 生成 RSA/ML-DSA（Windows 构建需 cmake + NASM，与"单文件、构建无额外依赖"冲突；且 ML-DSA 证书当前 iOS/Android 与 rustls 都不接受）。
+  - 用主机名 `.local` 作为主地址（Android 解析不可靠）。
+  - 每次启动无条件重签（会让已装描述文件的手机频繁失效）。
+
+
+---
+
 ## 待决事项
 
 以下问题尚未形成决策，等待用户确认；确认后新增 ADR 并更新 `DESIGN.md`：

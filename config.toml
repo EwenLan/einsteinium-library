@@ -3,12 +3,23 @@ bind = "0.0.0.0"
 http_port = 8787
 https_port = 8443
 enable_https = true
+# 手机访问用的地址：填局域网 IP（如 192.168.1.20），或填写主机名。
+# 留空 = 启动时自动探测本机局域网 IP。它同时决定证书 SAN、二维码与 /setup 页里的 URL。
+public_host = ""
 cert_path = "certs/elib-cert.pem"
 key_path = "certs/elib-key.pem"
 ca_path = "certs/elib-ca.crt"
+ca_key_path = "certs/elib-ca.key"
 ca_mobileconfig_path = "certs/elib-ca.mobileconfig"
 # 当前同时提供 HTTP 管理端，默认不强制 Secure cookie；只走 HTTPS 时建议改为 true
 cookie_secure = false
+
+[tls]
+# true = 证书缺失时自动生成（P-256 自签 CA + 服务器证书）。
+# false = 使用外部签发的证书：程序不生成、不探测地址、不重签，只按上面的路径读取。
+auto_generate = true
+# true = 启动时若当前访问地址不在证书 SAN 里，自动用原 CA 重签服务器证书（手机无需重新安装 CA）。
+regenerate_on_ip_change = true
 
 [data]
 dir = "data"

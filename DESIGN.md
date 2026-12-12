@@ -1183,18 +1183,25 @@ features/scanner/
 
 ### 12.2 证书生成与信任
 
-`scripts/gen-cert.sh`（当前已实现；Windows 用等价的 `scripts/gen-cert.ps1`）：
+**运行期生成**（`crates/server/src/certgen.rs`，P-256 / ECDSA-SHA256，`rcgen` + ring）：
 
-- 首次运行生成一个本地 CA（`certs/elib-ca.crt` + 私钥），之后复用；手机只需安装/信任这一次。
-- 每次运行用当前网卡地址签发服务器证书（`certs/elib-cert.pem` + `certs/elib-key.pem`），SAN 包含 `localhost`、`127.0.0.1`、`<hostname>.local`、当前局域网 IPv4。
-- 私钥权限 0600；`certs/` 加入 `.gitignore`。
-- IP 变化后重新运行脚本并重启服务即可，不需要手机重新安装 CA。
-- 证书用 `openssl verify -CAfile certs/elib-ca.crt certs/elib-cert.pem` 自检。
-- 同时生成 `certs/elib-ca.mobileconfig`，iOS 打开 `/setup/ca.mobileconfig` 可一键安装；Android 下载 `/setup/ca.crt`。
-- `scripts/gen-cert.ps1` 用 .NET X509 API 实现同样逻辑（不依赖 OpenSSL 命令行），产出 `elib-ca.crt` / `elib-ca.key` /
-  `elib-cert.pem` / `elib-key.pem` / `elib-ca.mobileconfig` 与相同的 SAN、EKU、有效期，因此 `config.toml` 与
-  elib-server 无需区分平台；Windows 权限用 `icacls` 收紧到当前用户（等效 0600），自检改用 `X509Chain` +
-  自定义信任根（等效 `openssl verify`）。
+- 启动时 `[tls].auto_generate = true`（默认）且证书缺失 → 生成自签 CA（10 年）+ 服务器证书（825 天）
+  + iOS `mobileconfig`，写到 `certs/`；私钥 POSIX 下 0600。
+- CA 一旦生成就复用；手机只需安装 / 信任一次。
+- 服务器证书的 SAN = `localhost`、`127.0.0.1`、`[server].public_host`（未配置时为探测到的局域网 IPv4；
+  若填主机名则用 DNS SAN）。**不再写入 `<hostname>.local`**：手机主线走局域网 IP。
+- `[server].public_host` 是单一事实源：同时决定证书 SAN、`/api/v1/health` 的 `lan_url`、二维码与 `/setup` 页 URL。
+  支持写 `192.168.1.20`、`https://192.168.1.20:8443/m/` 等写法（自动去掉协议/端口/路径）。
+- `[tls].regenerate_on_ip_change = true`（默认）：启动时比对现有叶证书的 SAN，缺当前地址就用**原 CA** 重签，
+  手机无需重装；证书过期或无法解析时也会自愈重签。只做"必需项子集"判断，证书里多出的旧地址不会触发轮换。
+- `[tls].auto_generate = false`：完全交给外部 CA 管理——不生成、不探测 IP、不重签，只按 `cert_path`/`key_path`
+  是否存在决定是否启用 HTTPS。
+- 生成失败不阻断启动：已有证书则继续用，没有则降级 HTTP 并在日志说明原因。
+- 若 `certs/elib-ca.key` 是旧版脚本生成的 **RSA** 私钥，rcgen（ring 后端）无法用它续签：
+  此时保留原证书并给出提示；需要自动重签时删掉 `certs/` 让程序重新生成 P-256 的一套。
+
+`scripts/gen-cert.sh` / `scripts/gen-cert.ps1` 仍保留，用于**预置/外部签发**（把证书放到配置路径后
+`auto_generate` 可以关掉），不再被发行流程调用。
 
 手机信任步骤（写入 `docs/ops.md`）：
 
@@ -1225,14 +1232,20 @@ features/scanner/
 
 `scripts/publish.ps1` 产出一个**单文件可执行程序**加一个 zip；目标机器不需要 Node、pnpm、Rust 或 OpenSSL。
 
+双击即用：不带任何子命令启动时默认进入 `serve`（`Cli.command: Option<Command>` + `ServeArgs` 的手写 `Default`
+提供 `config.toml`），因此**不需要任何启动参数**。需要显式指定配置时才用
+`einsteinium-library.exe serve --config <路径>`。
+
 构建期（`crates/server/build.rs`）把下列内容编进二进制：
 
 | 资源 | 来源 | 说明 |
 | --- | --- | --- |
-| `config.toml` | 打包脚本生成的发行配置 | 清空开发机的 `proxy_url` 与 `google_api_key` |
-| `certs/elib-ca.crt` 等 | `scripts/gen-cert.ps1 -ForceNewCa` | 本次发行专属的 CA + 服务器证书（含 SAN/IP） |
+| `config.toml` | 打包脚本生成的发行配置 | 清空开发机的 `proxy_url` 与 `google_api_key`；`public_host` 默认空串 |
 | `apps/admin-web/dist/**` | `pnpm build:web` | 管理端静态资源 |
 | `apps/mobile-web/dist/**` | `pnpm build:web` | 手机端静态资源 |
+
+**证书不内嵌**：由 12.2 的运行期生成逻辑在首次启动时生成，所以每台机器有自己的私钥，
+也不会把打包机的局域网 IP 固化进发布物。
 
 运行期（`crates/server/src/embed.rs`）解析“运行目录”并释放缺失资源：
 
@@ -1241,20 +1254,18 @@ features/scanner/
 3. 可执行文件所在目录（便携运行）；
 4. 程序目录不可写时退回 `%LOCALAPPDATA%\EinsteiniumLibrary`（macOS/Linux 为 `$XDG_DATA_HOME` 或 `~/.local/share`）。
 
-释放规则是**只写缺失文件**：运维改过的配置、证书、前端资源不会被覆盖；要恢复内置版本删除对应文件重启即可。
+释放规则是**只写缺失文件**：运维改过的配置、前端资源不会被覆盖；要恢复内置版本删除对应文件重启即可。
 释放后进程切到运行目录，`config.toml` 里的 `certs/`、`apps/`、`data/` 等相对路径因此无需改动。
-`*.key` / `*-key.pem` 在 POSIX 上释放后置 0600。
 
 首次启动（`users` 表没有可用账号）自动创建初始管理员 `admin / Changeme_123`
 （`elib_app::auth::BOOTSTRAP_ADMIN_*`），终端横幅与 WARN 日志都会提示立即改密码；
 该逻辑幂等，之后每次启动都不会重复创建。发行包自检会用这个口令走一次真实登录接口。
 
-打包脚本的验收链：前端构建 → 重新生成证书 → `cargo test --workspace` → `cargo build --release`
-→ 组装 zip → 在空目录运行 exe，校验 `certs/`、`apps/*/dist`、`data/elib.db` 释放、已有 `config.toml`
-未被覆盖、`admin / Changeme_123` 可登录。任何一步失败即中止并保留现场。
+打包脚本的验收链：前端构建 → `cargo test --workspace` → `cargo build --release`
+→ 组装 zip → 在空目录**不带参数**启动 exe，校验 `certs/`（运行期生成）、`apps/*/dist`、`data/elib.db`、
+已有 `config.toml` 未被覆盖、`admin / Changeme_123` 可登录、HTTPS 可用。任何一步失败即中止并保留现场。
 
-已知限制：证书里的局域网 IP 是**打包时**的值；换网络/换机器后手机端 HTTPS 会提示不匹配，
-需要在服务器机器上重新生成证书（仓库脚本），或把 `ELIB_HOME` 指向带新证书的目录。
+已知限制：发行包自检不覆盖真机安装证书；`auto_generate=false` 时证书完全由运维负责（过期/换 IP 都不会自动处理）。
 
 ## 13. 错误码
 

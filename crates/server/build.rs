@@ -1,9 +1,9 @@
-//! 把 `config.toml`、`certs/` 与两个前端 `dist/` 编进可执行文件。
+//! 把 `config.toml` 与两个前端 `dist/` 编进可执行文件。
 //!
-//! 打包发行版时（`scripts/publish.ps1`）先构建前端、再生成证书，然后编译本 crate，
-//! 因此这三类资源会以当前磁盘内容为准嵌入。普通开发构建如果资源尚未生成，
-//! 对应条目会被跳过，编译仍然成功（只是发行版里没有内置资源）。
+//! 证书**不再内嵌**：程序启动时按 `[tls]` 配置生成（`crate::certgen`），
+//! 这样每台机器有自己的私钥，也不会把打包机器的局域网 IP 固化进发布物。
 //!
+//! 普通开发构建如果前端尚未构建，对应条目会被跳过，编译仍然成功。
 //! 资源根目录默认为仓库根（本 crate 的上两级），可用环境变量 `ELIB_EMBED_ROOT` 覆盖。
 
 use std::path::{Path, PathBuf};
@@ -30,7 +30,6 @@ fn main() {
 
     let mut entries: Vec<(String, PathBuf)> = Vec::new();
     collect_file(&root.join("config.toml"), "config.toml", &mut entries);
-    collect_dir(&root.join("certs"), "certs", &mut entries);
     collect_dir(
         &root.join("apps/admin-web/dist"),
         "apps/admin-web/dist",
@@ -64,12 +63,7 @@ fn main() {
     std::fs::write(&target, source).expect("写入 embedded_assets.rs 失败");
 
     // 让资源变动能触发重编：目录监听对内部文件递归生效。
-    for watched in [
-        "config.toml",
-        "certs",
-        "apps/admin-web/dist",
-        "apps/mobile-web/dist",
-    ] {
+    for watched in ["config.toml", "apps/admin-web/dist", "apps/mobile-web/dist"] {
         println!("cargo:rerun-if-changed={}", root.join(watched).display());
     }
 }
@@ -100,15 +94,8 @@ fn collect_dir(dir: &Path, relative_prefix: &str, entries: &mut Vec<(String, Pat
         let relative = format!("{relative_prefix}/{name}");
         if child.is_dir() {
             collect_dir(&child, &relative, entries);
-        } else if child.is_file() && !should_skip(&relative) {
+        } else if child.is_file() {
             entries.push((relative, child));
         }
     }
-}
-
-/// `san.cnf` 只是生成证书时的可读记录，`*.csr` / `*.srl` 是 openssl 中间产物，
-/// 都不属于运行期需要的资源。
-fn should_skip(relative: &str) -> bool {
-    let name = relative.rsplit('/').next().unwrap_or(relative);
-    name == "san.cnf" || name.ends_with(".csr") || name.ends_with(".srl")
 }

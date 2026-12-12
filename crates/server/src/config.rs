@@ -9,6 +9,8 @@ pub struct Config {
     #[serde(default)]
     pub metadata: MetadataConfig,
     pub web: WebConfig,
+    #[serde(default)]
+    pub tls: TlsConfig,
 }
 
 #[derive(Debug, Deserialize)]
@@ -21,12 +23,38 @@ pub struct ServerConfig {
     pub enable_https: bool,
     #[serde(default)]
     pub cookie_secure: bool,
+    /// 手机访问用的地址（IP 或主机名）。空 = 启动时自动探测本机局域网 IP。
+    /// 它同时决定证书 SAN、二维码 / `/setup` 页里给出的 URL。
+    #[serde(default)]
+    pub public_host: String,
     pub cert_path: String,
     pub key_path: String,
     #[serde(default = "default_ca_path")]
     pub ca_path: String,
+    #[serde(default = "default_ca_key_path")]
+    pub ca_key_path: String,
     #[serde(default = "default_ca_mobileconfig_path")]
     pub ca_mobileconfig_path: String,
+}
+
+/// TLS 证书生成参数。
+#[derive(Debug, Deserialize)]
+pub struct TlsConfig {
+    /// 证书缺失时自动生成；`false` = 使用外部签发的证书，不做任何探测或重签。
+    #[serde(default = "default_true")]
+    pub auto_generate: bool,
+    /// 启动时若当前访问地址不在证书 SAN 里，自动用原 CA 重签服务器证书。
+    #[serde(default = "default_true")]
+    pub regenerate_on_ip_change: bool,
+}
+
+impl Default for TlsConfig {
+    fn default() -> Self {
+        Self {
+            auto_generate: true,
+            regenerate_on_ip_change: true,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,6 +121,10 @@ fn default_ca_path() -> String {
     "certs/elib-ca.crt".to_string()
 }
 
+fn default_ca_key_path() -> String {
+    "certs/elib-ca.key".to_string()
+}
+
 fn default_ca_mobileconfig_path() -> String {
     "certs/elib-ca.mobileconfig".to_string()
 }
@@ -111,4 +143,55 @@ fn default_timeout() -> u64 {
 
 fn default_ttl_days() -> i64 {
     30
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINIMAL: &str = r#"
+[server]
+http_port = 8787
+https_port = 8443
+cert_path = "certs/elib-cert.pem"
+key_path = "certs/elib-key.pem"
+
+[data]
+dir = "data"
+
+[web]
+admin_dir = "apps/admin-web/dist"
+mobile_dir = "apps/mobile-web/dist"
+"#;
+
+    #[test]
+    fn old_config_without_tls_section_still_loads() {
+        let config: Config = toml::from_str(MINIMAL).expect("旧配置必须仍可解析");
+        assert!(
+            config.server.public_host.is_empty(),
+            "public_host 默认空 = 自动探测"
+        );
+        assert_eq!(config.server.ca_path, "certs/elib-ca.crt");
+        assert_eq!(config.server.ca_key_path, "certs/elib-ca.key");
+        assert!(config.tls.auto_generate);
+        assert!(config.tls.regenerate_on_ip_change);
+        assert_eq!(config.server.http_port, 8787);
+        assert_eq!(config.server.bind, "0.0.0.0");
+    }
+
+    #[test]
+    fn tls_section_overrides_defaults() {
+        let raw =
+            format!("{MINIMAL}\n[tls]\nauto_generate = false\nregenerate_on_ip_change = false\n");
+        let config: Config = toml::from_str(&raw).expect("解析失败");
+        assert!(!config.tls.auto_generate);
+        assert!(!config.tls.regenerate_on_ip_change);
+    }
+
+    #[test]
+    fn public_host_is_read_verbatim() {
+        let raw = MINIMAL.replace("cert_path", "public_host = \"192.168.1.20\"\ncert_path");
+        let config: Config = toml::from_str(&raw).expect("解析失败");
+        assert_eq!(config.server.public_host, "192.168.1.20");
+    }
 }

@@ -18,11 +18,12 @@ cargo run -p elib-server -- admin create --username admin --display-name 管理�
 pnpm start                  # 构建两个前端并启动 Rust 服务
 ```
 
-Windows 上没有 bash 时，用等价的 PowerShell 版脚本生成同一套证书（无需安装 OpenSSL，需 PowerShell 7+）：
+证书由程序在启动时自动生成（P-256 自签 CA + 服务器证书），因此本地开发不需要先跑脚本；
+只有在想用外部 CA 或预置证书时，才用下面的脚本（此时把 `[tls].auto_generate` 设为 `false`）：
 
-```powershell
-pnpm cert:win              # 等价于 pwsh -File scripts/gen-cert.ps1
-pwsh -File scripts/gen-cert.ps1 -LanIp 192.168.1.29   # 手机访问用的局域网 IP 探测不准时手动指定
+```bash
+./scripts/gen-cert.sh          # macOS/Linux（OpenSSL）
+pnpm cert:win                  # Windows（PowerShell 7+，无需 OpenSSL）
 ```
 
 已有管理员忘记密码：
@@ -34,29 +35,31 @@ cargo run -p elib-server -- admin reset-password --username admin
 ## 发行版（单文件 exe，给不装 Rust/Node 的机器）
 
 ```powershell
-pwsh -File scripts/publish.ps1                  # 或 pnpm package:win
-pwsh -File scripts/publish.ps1 -LanIp 192.168.1.20   # 指定手机访问用的局域网 IP（写入证书 SAN）
+pnpm package                                     # 等价 pwsh -File scripts/publish.ps1
+pwsh -File scripts/publish.ps1 -Version 0.2.0    # 可选：指定包名版本
 ```
 
-一条命令完成：构建两个前端 → 重新生成 TLS 证书 → `cargo test --workspace` → `cargo build --release`
-→ 打包 `dist/einsteinium-library-<版本>-<架构>.zip`（含 exe、启动说明、SHA256）→ 在空目录做一次
-“首次运行”自检（释放资源、建库、用 `admin / Changeme_123` 真实登录）。
+一条命令完成：构建两个前端 → `cargo test --workspace` → `cargo build --release`
+→ 打包 `dist/einsteinium-library-<版本>-<架构>.zip`（含 exe、启动说明、SHA256）
+→ 在空目录**不带任何参数**启动 exe 做自检（资源释放、证书生成、建库、`admin / Changeme_123` 真实登录、HTTPS）。
 
 发行版的行为：
 
-- **内嵌**：`config.toml`（清空开发机代理/API key）、`certs/`、两个前端 `dist/` 全部编进 exe；
+- **内嵌**：`config.toml`（清空开发机代理/API key）与两个前端 `dist/`；**证书不内嵌**；
 - **释放**：首次运行写到“运行目录”（`ELIB_HOME` → 当前目录有 `config.toml` 时用当前目录 →
-  exe 所在目录 → 不可写时用 `%LOCALAPPDATA%\EinsteiniumLibrary`），**只写缺失文件**，不覆盖已有配置/证书/数据；
+  exe 所在目录 → 不可写时用 `%LOCALAPPDATA%\EinsteiniumLibrary`），**只写缺失文件**；
+- **双击即用**：不带子命令即进入 `serve`；首次启动自动生成 P-256 CA + 服务器证书 + iOS 描述文件；
+- **换 IP 自动重签**：`[tls].regenerate_on_ip_change = true`（默认）时，重启即用原 CA 重签服务器证书，手机无需重装；
 - **首次建号**：空库时自动创建管理员 `admin / Changeme_123`，终端会提示立即改密码；
-- 升级只需替换 exe；删掉 `certs/` 或 `apps/` 再启动即可恢复内置版本。
-
-关于内嵌证书的已知限制：证书 SAN 里的局域网 IP 是打包时的值，换网络后手机端 HTTPS 会提示证书不匹配，
-需要在服务器机器上重新生成证书（见 [DESIGN.md](DESIGN.md) 12.4）。
+- 升级只需替换 exe；删掉 `certs/` 或 `apps/` 再启动即可恢复（证书会重新生成一套 CA）。
 
 服务默认读取启动目录 `config.toml`：
 
 - Provider：`google_books` → `open_library` → `douban`；
 - Google Books / Open Library 走 `[metadata].proxy_url`，豆瓣直连；
+- `[server].public_host`：手机访问用的地址（IP 或主机名），留空 = 自动探测本机 IP；
+  它同时决定证书 SAN、二维码与 `/setup` 页 URL；
+- `[tls].auto_generate`（默认 `true`）/ `regenerate_on_ip_change`（默认 `true`）：见 [DESIGN.md](DESIGN.md) 12.2；
 - `[server].cookie_secure` 默认 `false`（当前版本同时提供 HTTP 管理端）；只走 HTTPS 时建议 `true`；
 - 数据库：`data/elib.db`；证书：`certs/elib-ca.crt`、`certs/elib-cert.pem`、`certs/elib-key.pem`。
 

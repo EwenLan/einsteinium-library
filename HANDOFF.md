@@ -531,6 +531,33 @@ pnpm start
 - **下一步**：加 `must_change_password` 标志与首登强制改密；评估把证书生成搬进 Rust（`rcgen`）以支持任意机器首次自签；补 Windows 代码签名。
 - **需要用户确认**：是否接受“每次 `pnpm package` 重新生成 CA”（当前默认；`-KeepCa` 可保留）；是否需要首次登录强制改密。
 
+### 2026-12-10 · 运行期证书（P-256）、public_host 单一事实源、无参数双击即用
+
+- **目标**（用户确认后的三点）：
+  1. 手机主线用局域网 IP，不引入主机名；`public_host` 作为唯一地址源，空则自动探测；`regenerate_on_ip_change` 默认开；`auto_generate` 默认开，关掉即完全交给外部证书。
+  2. 双击 exe（不带任何子命令）必须直接进入 serve，不需要启动参数；需要新选项先确认再进 `config.toml`。
+  3. 证书固定用 P-256（优先保证可用性）。
+- **完成**：
+  - `crates/server/src/certgen.rs`（新增，约 690 行含测试）：`prepare()` 解析 `public_host`（容错去协议/端口/路径）→ 缺失时生成 CA（10 年）+ 服务器证书（825 天）+ iOS `mobileconfig`；用 `rcgen 0.14` + `ring`，**显式 `PKCS_ECDSA_P256_SHA256`**（rcgen+ring 默认是 P-384，已用测试锁定签名/公钥算法 OID）；`regenerate_on_ip_change` 打开时按“必需 SAN 子集”比对现有叶证书，缺当前地址/已过期/无法解析才用**原 CA** 重签；`auto_generate=false` 时零 I/O、不探测；生成失败不 panic（有证书继续用，没有则降级 HTTP）。
+  - `crates/server/src/config.rs`：新增 `[server].public_host`、`[server].ca_key_path`、`[tls].auto_generate`、`[tls].regenerate_on_ip_change`，全部带 serde 默认值；补 3 条配置兼容性测试（旧配置无 `[tls]` 仍可解析）。
+  - `crates/server/src/main.rs`：`Cli.command` 改为 `Option<Command>`，缺省即 `serve`；`ServeArgs` 手写 `Default`（用 `derive(Default)` 会把 config 变成空路径——实测双击时报“读取配置 <目录> 失败”，已修正）；`serve` 用 `certgen::prepare` 决定 HTTPS、横幅新增“证书: 已按当前地址 … 生成（新建 CA / 沿用原 CA）”；手机 URL/二维码与 `/setup` 全部改用 `public_host`；`/setup` 与证书缺失文案改为指向 `[tls]` 配置。
+  - `crates/server/build.rs`：不再内嵌 `certs/**`（证书运行期生成，每台机器独立），只嵌 `config.toml` + 两个前端 `dist`。
+  - `config.toml`：新增 `public_host = ""`、`ca_key_path` 与整段 `[tls]`（含注释说明三个开关）。
+  - `scripts/publish.ps1`：删掉“生成证书”步骤与 `-LanIp`/`-KeepCa` 参数；自检改为**不带任何参数**启动 exe（即双击场景），并断言运行期生成的 5 个证书文件存在；`启动说明.txt` 重写（双击启动、换 IP 自动重签、外部证书开关、删 certs/ 重置）。
+  - 文档：DESIGN 12.2 全面重写、12.4 更新（证书不内嵌、双击即用）、DECISION ADR-049、TASKS M10-09、README 发行版/证书段落。
+- **验证**（Windows 11 26100 + PowerShell 7.6.10）：
+  - `cargo test --workspace` **46 passed**（server 17 条，新增：P-256/SHA-256 算法锁定、SAN 组合、`public_host` 规范化、首次生成且幂等、换地址只换叶证书（CA 哈希不变）、关闭重签不改文件、`auto_generate=false` 不落盘、mobileconfig 内嵌 DER/UUID 与 base64 边界、配置兼容）。
+  - 手工端到端：空目录启动 → 生成 `elib-ca.crt/key`、`elib-cert.pem/key`、`elib-ca.mobileconfig`；Node/OpenSSL 校验 `authorized=true`、TLS1.3、`prime256v1`、SAN=`localhost,127.0.0.1,192.168.1.20`、HTTP 200；把 `public_host` 改成 `10.1.2.3` 重启 → 日志 `missing=ip:10.1.2.3`、叶证书重签、CA 不变、`lan_url` 与 SAN 同步。
+  - 无参数启动：释放 7 个内置文件（config + 前端）、自动建号、自动生成证书、横幅打印地址（本机因用户自带发行版占用 8787/8443，改用备用端口验证）。
+  - `pnpm package` 全流程通过：release exe 15.9 MB、zip 6.4 MB，自检“不带参数启动 → admin 登录 → 9 项运行期资源 → HTTPS 200（P-256）”；`cargo fmt` / `clippy -D warnings` 通过。
+- **未完成 / 阻塞**：
+  - 真机（iOS/Android）安装新 CA 后复测实时扫码尚未做。
+  - 旧脚本生成的 RSA `certs/elib-ca.key` 无法被 ring 续签：本机仓库里仍是那套 RSA 证书（SAN 已含当前 IP，所以不会触发重签）；需要 P-256 时删掉 `certs/` 重启即可。
+  - 初始口令仍靠横幅/日志提示改密，没有 `must_change_password` 字段。
+- **新增决策**：ADR-049。
+- **下一步**：真机验证；加首登强制改密；Windows 代码签名。
+- **需要用户确认**：`ca_key_path` 是新增的配置键（重签叶证书必需），是否接受这个键名；是否需要“首次登录强制改密”。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

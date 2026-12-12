@@ -1,7 +1,8 @@
+mod certgen;
 mod config;
 mod embed;
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,7 +27,6 @@ use elib_infra::{
     SqliteBookRepository, SqliteLoanRepository, SqliteMetadataCache, SqliteReservationRepository,
     SqliteSessionRepository, SqliteUserRepository, SystemClock,
 };
-use local_ip_address::local_ip;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
@@ -37,13 +37,14 @@ use crate::config::Config;
 #[derive(Parser)]
 #[command(name = "elib-server", about = "Einsteinium Library server")]
 struct Cli {
+    /// 不写子命令时直接启动服务（双击 exe 即可用）。
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
 enum Command {
-    /// 启动 HTTP/HTTPS 服务
+    /// 启动 HTTP/HTTPS 服务（默认子命令）
     Serve(ServeArgs),
     /// 管理员账号维护（首次初始化、重置密码）
     Admin(AdminArgs),
@@ -86,6 +87,16 @@ struct ServeArgs {
     config: PathBuf,
 }
 
+impl Default for ServeArgs {
+    fn default() -> Self {
+        // 注意：不能用 derive(Default)——那会把 config 置为空路径，
+        // 双击（不带任何参数）启动时会解析成“运行目录”本身而读配置失败。
+        Self {
+            config: PathBuf::from("config.toml"),
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -98,12 +109,15 @@ async fn main() -> anyhow::Result<()> {
     // 先解析 CLI：`--help` / `--version` 由 clap 直接结束，不应该顺手往当前目录释放资源。
     let cli = Cli::parse();
 
-    // 发行版：首次运行把内置的 config.toml / certs / 前端静态资源释放到运行目录，
+    // 发行版：首次运行把内置的 config.toml / 前端静态资源释放到运行目录，
     // 之后所有相对路径都以该目录为基准（开发时就是仓库根，行为不变）。
     let home = embed::prepare().context("准备运行目录失败")?;
     embed::report(&home);
 
-    match cli.command {
+    match cli
+        .command
+        .unwrap_or_else(|| Command::Serve(ServeArgs::default()))
+    {
         Command::Serve(args) => serve(args, &home).await,
         Command::Admin(args) => admin(args).await,
     }
@@ -183,34 +197,30 @@ async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()>
     let auth = build_auth_service(&pool);
     let bootstrapped = embed::bootstrap_admin_if_needed(&auth).await?;
 
+    // TLS：证书缺失时按 config 生成，访问地址（public_host/探测 IP）变化时用原 CA 重签。
+    let tls = certgen::prepare(&config)?;
+    if let Some(note) = &tls.note {
+        tracing::info!(%note, "TLS 证书状态");
+    }
+    let https_enabled = tls.https_enabled;
+    if !https_enabled && config.server.enable_https {
+        tracing::warn!("HTTPS 未启用：TLS 证书不可用；手机实时扫码需要 HTTPS");
+    }
     let cert_path = PathBuf::from(&config.server.cert_path);
     let key_path = PathBuf::from(&config.server.key_path);
-    let mut https_enabled = config.server.enable_https;
-    if https_enabled && (!cert_path.exists() || !key_path.exists()) {
-        tracing::warn!(
-            cert = %cert_path.display(),
-            key = %key_path.display(),
-            "TLS 证书不存在，降级为 HTTP；手机实时扫码需要 HTTPS"
-        );
-        https_enabled = false;
-    }
 
     let bind_ip: IpAddr = config
         .server
         .bind
         .parse()
         .with_context(|| format!("server.bind 不是合法 IP: {}", config.server.bind))?;
-    let lan_ip = local_ip().unwrap_or(IpAddr::V4(Ipv4Addr::LOCALHOST));
-    let lan_host = match lan_ip {
-        IpAddr::V4(addr) => addr.to_string(),
-        IpAddr::V6(addr) => format!("[{addr}]"),
-    };
+    let public_host = tls.host.clone();
     let mobile_url = if https_enabled {
-        format!("https://{lan_host}:{}/m/", config.server.https_port)
+        format!("https://{public_host}:{}/m/", config.server.https_port)
     } else {
-        format!("http://{lan_host}:{}/m/", config.server.http_port)
+        format!("http://{public_host}:{}/m/", config.server.http_port)
     };
-    let setup_url = format!("http://{lan_host}:{}/setup", config.server.http_port);
+    let setup_url = format!("http://{public_host}:{}/setup", config.server.http_port);
 
     let state = Arc::new(ApiState {
         metadata: service,
@@ -240,6 +250,7 @@ async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()>
         https_enabled,
         home,
         bootstrapped,
+        &tls,
     );
 
     let http_server = axum::serve(http_listener, app.clone());
@@ -353,7 +364,7 @@ async fn download_file(
             tracing::warn!(%error, path = %path.display(), "读取证书失败");
             (
                 StatusCode::NOT_FOUND,
-                "证书不存在：运行 ./scripts/gen-cert.sh（Windows 用 scripts/gen-cert.ps1）后重启服务",
+                "证书不存在：确认 [server].ca_path / [tls].auto_generate 配置后重启服务",
             )
                 .into_response()
         }
@@ -364,7 +375,7 @@ fn build_setup_html(state: &ApiState) -> String {
     let cert_hint = if state.https_enabled {
         r#"<p class="ok">HTTPS 已启用。先安装证书，再用手机打开 HTTPS 地址。</p>"#
     } else {
-        r#"<p class="warn">HTTPS 未启用：手机只能使用拍照识别/手工输入。重新运行 scripts/gen-cert.sh（Windows 用 scripts/gen-cert.ps1）后重启服务。</p>"#
+        r#"<p class="warn">HTTPS 未启用：手机只能使用拍照识别/手工输入。检查 config.toml 的 [tls] 配置（auto_generate / 证书路径）或删除 certs/ 目录后重启服务。</p>"#
     };
 
     format!(
@@ -548,6 +559,7 @@ fn print_banner(
     https_enabled: bool,
     home: &embed::RuntimeHome,
     bootstrapped: bool,
+    tls: &certgen::TlsOutcome,
 ) {
     let admin_url = format!("http://127.0.0.1:{}/", config.server.http_port);
     println!();
@@ -567,6 +579,17 @@ fn print_banner(
     println!("  运行目录: {}", home.dir.display());
     if home.used_fallback {
         println!("            （程序目录不可写，已改用用户数据目录；可用 ELIB_HOME 指定）");
+    }
+    if tls.generated {
+        println!(
+            "  证书:     已按当前地址 {} 生成{}",
+            tls.host,
+            if tls.new_ca {
+                "（新建 CA，手机需安装描述文件）"
+            } else {
+                "（沿用原 CA）"
+            }
+        );
     }
     if bootstrapped {
         println!(
