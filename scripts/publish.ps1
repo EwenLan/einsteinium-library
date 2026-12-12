@@ -252,7 +252,12 @@ Write-Ok ("编译完成: {0} ({1:N1} MB)" -f (Split-Path -Leaf $builtExe), ((Get
 
 Write-Step '打包发行目录与 zip'
 if (Test-Path -LiteralPath $packageDir) {
-    Remove-Item -LiteralPath $packageDir -Recurse -Force
+    try {
+        Remove-Item -LiteralPath $packageDir -Recurse -Force -ErrorAction Stop
+    } catch {
+        # 常见原因：有人正从 dist 里双击运行那个 exe（占用 data\elib.db），或文件被编辑器/资源管理器占用。
+        throw "无法清理旧的发行目录 $packageDir：$($_.Exception.Message)`n请先关闭从该目录运行的 einsteinium-library.exe 再重试。"
+    }
 }
 New-Item -ItemType Directory -Path $packageDir -Force | Out-Null
 
@@ -314,6 +319,13 @@ Einsteinium Library $Version ($architecture)
   - 证书私钥（certs\elib-ca.key 等）只应该留在服务器本机；不要随备份外传。
 "@
 [System.IO.File]::WriteAllText($readmePath, $readme, [System.Text.UTF8Encoding]::new($true))
+
+# 发行目录必须只有 exe + 启动说明：防止把在 dist 里跑过留下的 data\certs\config.toml 打进 zip。
+$packed = @(Get-ChildItem -LiteralPath $packageDir | Select-Object -ExpandProperty Name)
+$unexpected = @($packed | Where-Object { $_ -notin @('einsteinium-library.exe', '启动说明.txt') })
+if ($unexpected.Count -gt 0) {
+    throw "发行目录里有非预期内容（可能是在 dist 里运行过程序）：$($unexpected -join ', ')。请清理后重试。"
+}
 
 Compress-Archive -Path (Join-Path $packageDir '*') -DestinationPath $zipPath -Force
 $zipHash = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash

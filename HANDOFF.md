@@ -579,6 +579,24 @@ pnpm start
 - **新增决策**：ADR-050。
 - **下一步**：以管理员身份启动一次（或手工执行日志里的 netsh 命令）后复核 `show rule`；真机验证手机在防火墙放行后能否连上。
 
+### 2026-12-10 · 修复双击启动时控制台中文乱码
+
+- **现象**：双击 `einsteinium-library.exe`，控制台输出的中文是乱码；从 PowerShell 里启动则正常。
+- **根因**：程序（`println!` / `tracing`）写的是 UTF-8 字节，而中文 Windows 的控制台默认代码页是 936（GBK），
+  直接把字节按 GBK 解释 → 乱码。PowerShell 7 之所以正常，是它把子进程输出按 UTF-8 解码后再渲染，
+  与程序本身无关；`chcp` 在两种环境下都显示 936，所以一开始容易误判。
+- **修复**：新增 `crates/server/src/console.rs`，`main()` 第一步调用 `console::use_utf8_output()`：
+  - 仅 Windows；用 `kernel32` 的 `GetConsoleOutputCP`/`SetConsoleOutputCP`（无新增依赖）；
+  - 只在 `当前 CP != 0 && != 65001` 时切换，即**没有控制台（stdout 重定向/管道）时不动**；
+  - 非 Windows 为空操作，行为不变；纯函数 `should_switch()` 有单测，避免单测真的改控制台状态。
+- **验证**：
+  - 在同一个控制台里先用 Win32 把 CP 设为 936 → 运行 exe → 再读 `GetConsoleOutputCP` = **65001**（修复生效）；
+  - 单独用 `chcp` 观测会误导：`chcp 65001` 之后 `chcp` 仍可能打印旧值/英文文案，最终以 `GetConsoleOutputCP` 为准；
+  - `cargo test --workspace`（server 24）与 `fmt`/`clippy -D warnings` 通过；管道输出（重定向到文件/日志）不受影响。
+- **边界**：如果启动在别人已开的终端里，该窗口的代码页也会变成 65001（等价 `chcp 65001`，对现代终端无副作用）。
+  若切换后仍显示方块，那是控制台字体缺少 CJK 字形，不是编码问题（README 已写明）。
+- **文档**：README 增加乱码/字体说明；DESIGN 12.4 补充控制台编码段落。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

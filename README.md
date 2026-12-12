@@ -68,6 +68,9 @@ pwsh -File scripts/publish.ps1 -Version 0.2.0    # 可选：指定包名版本
 Windows 第一次部署建议右键「以管理员身份运行」一次，让程序写入防火墙规则（规则名 `Einsteinium Library`）。
 如果只提示未写入，可以手工执行程序日志里给出的那条 `netsh advfirewall firewall add rule ...`。
 
+Windows 双击启动时，程序会把控制台的输出代码页切到 UTF-8（65001），所以中文不会再出现乱码；
+如果仍显示成方块，那是控制台字体的问题（在窗口属性里换成 `Consolas`/`新宋体` 即可），与编码无关。
+
 启动后：
 
 - 管理端：`http://127.0.0.1:8787/`

@@ -1237,6 +1237,11 @@ features/scanner/
 提供 `config.toml`），因此**不需要任何启动参数**。需要显式指定配置时才用
 `einsteinium-library.exe serve --config <路径>`。
 
+控制台编码：`main` 的第一步调用 `console::use_utf8_output()`（仅 Windows），在**确实连着控制台**时把输出代码页
+切到 UTF-8（65001）。否则双击启动时控制台是 936(GBK)，会把程序输出的 UTF-8 字节解释成乱码；从 PowerShell 7
+启动看着正常，是因为 pwsh 自己按 UTF-8 解码后重新渲染。stdout 被重定向时 `GetConsoleOutputCP()` 返回 0，
+这里不做任何切换；非 Windows 为空操作。
+
 构建期（`crates/server/build.rs`）把下列内容编进二进制：
 
 | 资源 | 来源 | 说明 |

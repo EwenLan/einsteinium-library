@@ -1,5 +1,6 @@
 mod certgen;
 mod config;
+mod console;
 mod embed;
 mod firewall;
 
@@ -100,6 +101,9 @@ impl Default for ServeArgs {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    // 必须在任何输出之前：双击启动时控制台默认是 GBK(936)，而程序写 UTF-8 → 乱码。
+    console::use_utf8_output();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
