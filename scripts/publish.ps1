@@ -277,7 +277,8 @@ Einsteinium Library $Version ($architecture)
        certs\ 下的 P-256 自签 CA 与服务器证书、iOS 描述文件（首次启动自动生成）
        apps\admin-web\dist\ 与 apps\mobile-web\dist\（内置前端）
        data\elib.db（SQLite，自动创建并迁移）
-  3. 浏览器打开终端里打印的管理端地址：http://127.0.0.1:8787/
+  3. 浏览器打开终端里打印的管理端地址：http://<本机IP>:8787/
+     （终端打印的就是本机局域网 IP，与手机端页面同一个地址来源）
 
 二、首次登录（自动创建，务必立即改密码）
   用户名: admin

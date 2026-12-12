@@ -643,7 +643,9 @@ fn print_banner(
     bootstrapped: bool,
     tls: &certgen::TlsOutcome,
 ) {
-    let admin_url = format!("http://127.0.0.1:{}/", config.server.http_port);
+    // 管理端与手机端用同一个地址（public_host，未配置时为探测到的本机 IP），
+    // 这样终端里打印的链接直接可以在局域网内的任何设备上打开，也不会因 127.0.0.1 让人以为只能本机用。
+    let admin_url = format!("http://{}:{}/", tls.host, config.server.http_port);
     println!();
     println!("  Einsteinium Library · 馆藏管理与扫码采编");
     println!("  ------------------------------------------------");
