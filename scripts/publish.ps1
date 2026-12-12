@@ -277,8 +277,10 @@ Einsteinium Library $Version ($architecture)
        certs\ 下的 P-256 自签 CA 与服务器证书、iOS 描述文件（首次启动自动生成）
        apps\admin-web\dist\ 与 apps\mobile-web\dist\（内置前端）
        data\elib.db（SQLite，自动创建并迁移）
-  3. 浏览器打开终端里打印的管理端地址：http://<本机IP>:8787/
-     （终端打印的就是本机局域网 IP，与手机端页面同一个地址来源）
+  3. 浏览器打开终端里打印的管理端地址（终端会同时给 IPv4 与 IPv6 两行）：
+       http://[<本机IPv6>]:8787/   或   http://<本机IPv4>:8787/
+     手机端同理（https）。默认二维码按 IPv6 显示；想改成 IPv4 就把 config.toml 里的
+     [server].address_family 改成 "ipv4"（两种地址都能访问，证书 SAN 同时包含两族）。
 
 二、首次登录（自动创建，务必立即改密码）
   用户名: admin

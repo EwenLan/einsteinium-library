@@ -8,7 +8,7 @@
 //!   （除非 `regenerate_on_ip_change = true` 且 SAN 缺当前地址，此时用该 CA 重签叶证书）。
 //! - 生成失败不 panic：记录警告并降级为 HTTP（与原有行为一致）。
 
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
@@ -36,8 +36,10 @@ fn generate_key() -> anyhow::Result<KeyPair> {
 pub struct TlsOutcome {
     /// 最终是否启用 HTTPS（配置要求 + 证书可用）。
     pub https_enabled: bool,
-    /// 提供给手机 / 二维码的地址（`public_host`，未配置时为探测到的 IPv4）。
+    /// 主地址（二维码 / `/api/v1/health` 的 lan_url）：`public_host`，否则按 `address_family` 选族。
     pub host: String,
+    /// 另一族的地址（仅终端展示；例如主地址是 IPv6 时这里是 IPv4）。
+    pub secondary_host: Option<String>,
     /// 本次是否写入了证书文件。
     pub generated: bool,
     /// 本次是否新建了 CA（手机需要重新安装描述文件）。
@@ -48,7 +50,10 @@ pub struct TlsOutcome {
 
 /// 准备 TLS：解析访问地址，必要时生成 / 重签证书。
 pub fn prepare(config: &Config) -> anyhow::Result<TlsOutcome> {
-    let host = resolve_host(&config.server.public_host);
+    let family = crate::net::AddressFamily::parse(&config.server.address_family)?;
+    let hosts = resolve_hosts(&config.server.public_host, family);
+    let host = hosts.primary.clone();
+    let secondary_host = hosts.secondary.clone();
 
     if !config.tls.auto_generate {
         let cert_path = PathBuf::from(&config.server.cert_path);
@@ -58,6 +63,7 @@ pub fn prepare(config: &Config) -> anyhow::Result<TlsOutcome> {
         return Ok(TlsOutcome {
             https_enabled: config.server.enable_https && present,
             host,
+            secondary_host: secondary_host.clone(),
             generated: false,
             new_ca: false,
             note: if config.server.enable_https && !present {
@@ -76,13 +82,14 @@ pub fn prepare(config: &Config) -> anyhow::Result<TlsOutcome> {
         return Ok(TlsOutcome {
             https_enabled: false,
             host,
+            secondary_host,
             generated: false,
             new_ca: false,
             note: Some("enable_https=false，跳过证书准备".to_string()),
         });
     }
 
-    let material = match ensure_material(config, &host) {
+    let material = match ensure_material(config, &hosts) {
         Ok(material) => material,
         Err(error) => {
             // 生成失败时不能让整个服务起不来：已有证书就继续用，没有就退化为 HTTP。
@@ -93,6 +100,7 @@ pub fn prepare(config: &Config) -> anyhow::Result<TlsOutcome> {
             return Ok(TlsOutcome {
                 https_enabled: existing,
                 host,
+                secondary_host,
                 generated: false,
                 new_ca: false,
                 note: Some(format!("自动准备证书失败：{error}")),
@@ -103,23 +111,48 @@ pub fn prepare(config: &Config) -> anyhow::Result<TlsOutcome> {
     Ok(TlsOutcome {
         https_enabled: true,
         host,
+        secondary_host,
         generated: material.generated,
         new_ca: material.new_ca,
         note: material.note,
     })
 }
 
-/// 解析对外地址：`public_host` 优先；为空时探测本机局域网 IPv4，再退回回环地址。
-fn resolve_host(public_host: &str) -> String {
+/// 解析对外地址：`public_host` 优先；为空时按 `address_family` 选主地址，
+/// 另一族的地址作为次地址（终端里两个 URL 都打印）。
+fn resolve_hosts(public_host: &str, family: crate::net::AddressFamily) -> ResolvedHosts {
     let normalised = normalise_public_host(public_host);
     if !normalised.is_empty() {
-        return normalised;
+        // 显式指定就只认它，不再自动补本机其他地址。
+        let sans = match normalised.parse::<IpAddr>() {
+            Ok(address) => vec![format!("ip:{address}")],
+            Err(_) => vec![format!("dns:{}", normalised.to_ascii_lowercase())],
+        };
+        return ResolvedHosts {
+            primary: normalised,
+            secondary: None,
+            sans,
+        };
     }
-    match local_ip_address::local_ip() {
-        Ok(IpAddr::V4(address)) if !address.is_loopback() => address.to_string(),
-        Ok(IpAddr::V6(address)) if !address.is_loopback() => format!("[{address}]"),
-        _ => Ipv4Addr::LOCALHOST.to_string(),
+
+    let local = crate::net::detect_local();
+    let (primary_address, secondary_address) = crate::net::pick_primary(local, family);
+    let mut sans = vec![format!("ip:{primary_address}")];
+    if let Some(address) = secondary_address {
+        sans.push(format!("ip:{address}"));
     }
+    ResolvedHosts {
+        primary: crate::net::format_host(primary_address),
+        secondary: secondary_address.map(crate::net::format_host),
+        sans,
+    }
+}
+
+/// 地址解析结果：主地址（二维码 / HTTPS URL）、次地址（另一族，仅展示）、本机 IP 列表（放进证书 SAN）。
+struct ResolvedHosts {
+    primary: String,
+    secondary: Option<String>,
+    sans: Vec<String>,
 }
 
 /// 容错处理常见写法：`https://host:8443/` → `host`。
@@ -154,7 +187,7 @@ struct Material {
     note: Option<String>,
 }
 
-fn ensure_material(config: &Config, host: &str) -> anyhow::Result<Material> {
+fn ensure_material(config: &Config, hosts: &ResolvedHosts) -> anyhow::Result<Material> {
     let cert_path = PathBuf::from(&config.server.cert_path);
     let key_path = PathBuf::from(&config.server.key_path);
     let ca_path = PathBuf::from(&config.server.ca_path);
@@ -166,7 +199,7 @@ fn ensure_material(config: &Config, host: &str) -> anyhow::Result<Material> {
             .with_context(|| format!("创建证书目录 {} 失败", parent.display()))?;
     }
 
-    let wanted = desired_names(host);
+    let wanted = desired_names(hosts);
     let mut note = None;
     let mut generated = false;
     let mut new_ca = false;
@@ -211,12 +244,12 @@ fn ensure_material(config: &Config, host: &str) -> anyhow::Result<Material> {
     };
 
     if needs_leaf {
-        let (key_pem, cert_pem) = generate_leaf(&issuer, host)?;
+        let (key_pem, cert_pem) = generate_leaf(&issuer, hosts)?;
         write_pem(&key_path, &key_pem, true)?;
         write_pem(&cert_path, &cert_pem, false)?;
         generated = true;
         if note.is_none() {
-            note = Some(format!("已按当前访问地址 {host} 生成服务器证书"));
+            note = Some(format!("已按当前访问地址 {} 生成服务器证书", hosts.primary));
         }
     }
 
@@ -260,12 +293,15 @@ fn generate_ca() -> anyhow::Result<(String, String, Vec<u8>)> {
     Ok((key_pem, cert_pem, cert.der().to_vec()))
 }
 
-fn generate_leaf(issuer: &Issuer<'_, KeyPair>, host: &str) -> anyhow::Result<(String, String)> {
+fn generate_leaf(
+    issuer: &Issuer<'_, KeyPair>,
+    hosts: &ResolvedHosts,
+) -> anyhow::Result<(String, String)> {
     let mut params = CertificateParams::default();
     let mut name = DistinguishedName::new();
     name.push(DnType::CommonName, SERVER_CN);
     params.distinguished_name = name;
-    params.subject_alt_names = build_san(host)?;
+    params.subject_alt_names = build_san(hosts)?;
     params.use_authority_key_identifier_extension = true;
     params.key_usages = vec![
         KeyUsagePurpose::DigitalSignature,
@@ -280,7 +316,7 @@ fn generate_leaf(issuer: &Issuer<'_, KeyPair>, host: &str) -> anyhow::Result<(St
     Ok((key.serialize_pem(), cert.pem()))
 }
 
-fn build_san(host: &str) -> anyhow::Result<Vec<SanType>> {
+fn build_san(hosts: &ResolvedHosts) -> anyhow::Result<Vec<SanType>> {
     let mut sans = vec![
         SanType::DnsName(
             "localhost"
@@ -288,31 +324,42 @@ fn build_san(host: &str) -> anyhow::Result<Vec<SanType>> {
                 .context("localhost 应能作为 DNS 名")?,
         ),
         SanType::IpAddress(IpAddr::V4(Ipv4Addr::LOCALHOST)),
+        SanType::IpAddress(IpAddr::V6(Ipv6Addr::LOCALHOST)),
     ];
-    match host.parse::<IpAddr>() {
-        Ok(address) => sans.push(SanType::IpAddress(address)),
-        Err(_) => {
-            let dns = host
+    for entry in &hosts.sans {
+        if let Some(text) = entry.strip_prefix("ip:") {
+            let address: IpAddr = text
+                .parse()
+                .with_context(|| format!("证书 SAN 里的 IP 不合法：{text}"))?;
+            sans.push(SanType::IpAddress(address));
+        } else if let Some(text) = entry.strip_prefix("dns:") {
+            let dns = text
                 .try_into()
-                .with_context(|| format!("public_host 不是合法主机名：{host}"))?;
+                .with_context(|| format!("证书 SAN 里的主机名不合法：{text}"))?;
             sans.push(SanType::DnsName(dns));
         }
     }
+    sans.dedup();
     Ok(sans)
 }
 
-/// 证书 SAN 的比较用规范名：`dns:localhost` / `ip:192.168.1.20`。
-fn canonical_names(host: &str) -> Vec<String> {
-    let mut names = vec!["dns:localhost".to_string(), "ip:127.0.0.1".to_string()];
-    match host.parse::<IpAddr>() {
-        Ok(address) => names.push(format!("ip:{address}")),
-        Err(_) => names.push(format!("dns:{}", host.to_ascii_lowercase())),
+/// 证书 SAN 的比较用规范名：`dns:localhost` / `ip:192.168.1.20` / `ip:::1`。
+fn canonical_names(hosts: &ResolvedHosts) -> Vec<String> {
+    let mut names = vec![
+        "dns:localhost".to_string(),
+        "ip:127.0.0.1".to_string(),
+        "ip:::1".to_string(),
+    ];
+    for entry in &hosts.sans {
+        if !names.contains(entry) {
+            names.push(entry.clone());
+        }
     }
     names
 }
 
-fn desired_names(host: &str) -> Vec<String> {
-    canonical_names(host)
+fn desired_names(hosts: &ResolvedHosts) -> Vec<String> {
+    canonical_names(hosts)
 }
 
 /// 是否需要用原 CA 重签叶证书：
@@ -361,10 +408,16 @@ fn inspect_leaf(pem: &str) -> Option<(bool, Vec<String>)> {
                 GeneralName::DNSName(dns) => {
                     names.push(format!("dns:{}", dns.to_ascii_lowercase()))
                 }
+                // IPv4 是 4 字节、IPv6 是 16 字节；两种都要认，否则 IPv6 SAN 会被当成"缺失"而反复重签。
                 GeneralName::IPAddress(bytes) if bytes.len() == 4 => names.push(format!(
                     "ip:{}.{}.{}.{}",
                     bytes[0], bytes[1], bytes[2], bytes[3]
                 )),
+                GeneralName::IPAddress(bytes) if bytes.len() == 16 => {
+                    let mut octets = [0u8; 16];
+                    octets.copy_from_slice(bytes);
+                    names.push(format!("ip:{}", Ipv6Addr::from(octets)));
+                }
                 _ => {}
             }
         }
@@ -533,10 +586,36 @@ auto_generate = {}
 
     #[test]
     fn san_contains_loopback_and_public_host() {
-        let ip = canonical_names("192.168.1.20");
-        assert_eq!(ip, vec!["dns:localhost", "ip:127.0.0.1", "ip:192.168.1.20"]);
-        let dns = canonical_names("elib.lan");
-        assert_eq!(dns, vec!["dns:localhost", "ip:127.0.0.1", "dns:elib.lan"]);
+        // public_host 显式指定时，SAN 只补回环（IPv4 + IPv6）与它自己。
+        let ip = canonical_names(&resolve_hosts(
+            "192.168.1.20",
+            crate::net::AddressFamily::V6,
+        ));
+        assert_eq!(
+            ip,
+            vec!["dns:localhost", "ip:127.0.0.1", "ip:::1", "ip:192.168.1.20"]
+        );
+        let dns = canonical_names(&resolve_hosts("elib.lan", crate::net::AddressFamily::V6));
+        assert_eq!(
+            dns,
+            vec!["dns:localhost", "ip:127.0.0.1", "ip:::1", "dns:elib.lan"]
+        );
+    }
+
+    #[test]
+    fn auto_san_covers_both_families() {
+        // 未指定 public_host 时按 address_family 选主地址，另一族作为 SAN 的第二个 IP。
+        let v6_preferred = resolve_hosts("", crate::net::AddressFamily::V6);
+        let names = canonical_names(&v6_preferred);
+        assert!(names.contains(&"dns:localhost".to_string()));
+        assert!(names.contains(&"ip:127.0.0.1".to_string()));
+        assert!(names.contains(&"ip:::1".to_string()));
+        // 本机至少有一个地址（探测失败时退化为回环，也是 ip: 条目）。
+        assert!(
+            names
+                .iter()
+                .any(|name| name.starts_with("ip:") && name != "ip:127.0.0.1" && name != "ip:::1")
+        );
     }
 
     #[test]

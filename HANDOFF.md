@@ -646,6 +646,24 @@ pnpm start
     带 `Origin: http://192.168.1.7:30787` 与 CSRF 的 `POST /api/v1/auth/logout` 204 —— 同源校验在新地址下正常。
 - **文档**：README「启动后」、DESIGN 12.3、`启动说明.txt`、HANDOFF §7.1 同步为 `<本机IP>`。
 
+### 2026-12-10 · IPv4 + IPv6 双栈监听、终端同时打印两族地址、二维码默认 IPv6
+
+- **需求**：程序同时监听 IPv6；管理端与手机端都能用两族地址访问；控制台同时显示 IPv4 与 IPv6；配置文件控制二维码用哪一族，初始按 IPv6。
+- **实现**：
+  - `crates/server/src/net.rs`（新增）：`AddressFamily`（ipv4/ipv6，默认 ipv6）、`detect_local()`（枚举网卡，跳过回环/链路本地/组播/虚拟网卡；私有 IPv4 与全局单播 IPv6 优先）、`pick_primary()`（按族选主地址 + 另一族作次地址）、`format_host()`（IPv6 加方括号）、`bind_addresses()`（`bind` + `bind_ipv6` → 监听地址列表；`bind` 是 IPv6 时不重复追加；**只绑回环 IPv4 时默认 `::` 收窄为 `::1`**）。
+  - `config.rs`：`[server]` 新增 `bind_ipv6`（默认 `"::"`）与 `address_family`（默认 `"ipv6"`），`Config::load` 提前校验地址族。
+  - `main.rs`：HTTP/HTTPS 各按地址列表**预绑定**（主地址失败=启动失败，附加地址失败只 WARN），每个地址一个监听任务；`print_banner` 重写为打印两族 URL（主地址一行 + 另一族缩进一行）与 `监听: HTTP 0.0.0.0:8787  [::]:8787` 列表；`lan_url`（二维码/health）用主地址。
+  - `certgen.rs`：`resolve_hosts` 按族选主地址、另一族作次地址；SAN 固定含 `localhost`/`127.0.0.1`/`::1` + 两族各一个本机地址；`inspect_leaf` 同时解析 4 字节与 **16 字节** IP SAN（否则 IPv6 会被当成缺失而每次启动重签——这个 bug 被单测抓到了）。
+  - `config.toml`：新增 `bind_ipv6`、`address_family`（含注释）。
+- **验证**（临时目录、端口 32787/32443、`manage_firewall=false`）：
+  - 横幅：管理端/手机端/手机设置各两行（`[240e:...]` 在前、`192.168.1.7` 在次行），`监听: HTTP 0.0.0.0:32787  [::]:32787` / `HTTPS ... 32443`；
+  - 两族 HTTP 均 200（`http://192.168.1.7:32787` 与 `http://[240e:...]:32787`）；
+  - IPv6 HTTPS 用 Node/OpenSSL 校验：TLS1.3、`authorized=true`、SAN 含 `IP Address=240E:...` 与 `192.168.1.7`；`https://[v6]:32443/` 管理端 200；
+  - `address_family="ipv6"` 时 `lan_url=https://[240e:...]:32443/m/`；改成 `ipv4` 重启后变 `https://192.168.1.7:32443/m/`（仍双栈监听）；
+  - 单测：`bind_addresses`（双栈/仅 v4/bind 为 v6/回环收窄/非法值）、`pick_primary`、`format_host`、`AddressFamily::parse`、SAN 双族；`cargo test --workspace` **62 passed**，`fmt`/`clippy -D warnings` 干净。
+- **未完成 / 阻塞**：真机在纯 IPv6 / 双栈 Wi-Fi 下扫码未验证；IPv6 隐私地址轮换会触发一次叶证书重签（CA 不变，手机无需重装）。
+- **新增决策**：ADR-052。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

@@ -59,6 +59,10 @@ pwsh -File scripts/publish.ps1 -Version 0.2.0    # 可选：指定包名版本
 - Google Books / Open Library 走 `[metadata].proxy_url`，豆瓣直连；
 - `[server].public_host`：手机访问用的地址（IP 或主机名），留空 = 自动探测本机 IP；
   它同时决定证书 SAN、二维码与 `/setup` 页 URL；
+- `[server].bind` / `bind_ipv6`：监听地址。默认 `0.0.0.0` + `::`，即**同时监听 IPv4 与 IPv6**；
+  `bind_ipv6 = ""` 可关闭 IPv6；只绑回环 IPv4 时 IPv6 会自动收窄为 `::1`，不会暴露到局域网；
+- `[server].address_family`（默认 `ipv6`）：`public_host` 为空时，二维码 / 主地址用哪一族（`ipv4` 或 `ipv6`）。
+  两种地址都能访问（证书 SAN 同时包含 IPv4 与 IPv6），这个选项只决定"默认给哪个"；
 - `[tls].auto_generate`（默认 `true`）/ `regenerate_on_ip_change`（默认 `true`）：见 [DESIGN.md](DESIGN.md) 12.2；
 - `[server].manage_firewall`（默认 `true`，**仅 Windows**）/ `firewall_profile`（默认 `any`）/
   `firewall_prompt_uac`（默认 `true`）：启动时自动写入入站规则放行 HTTP/HTTPS 端口；
@@ -74,11 +78,18 @@ Windows 首次启动会弹一次 UAC 询问，同意后规则（名 `Einsteinium
 Windows 双击启动时，程序会把控制台的输出代码页切到 UTF-8（65001），所以中文不会再出现乱码；
 如果仍显示成方块，那是控制台字体的问题（在窗口属性里换成 `Consolas`/`新宋体` 即可），与编码无关。
 
-启动后（终端里打印的就是这些地址，管理端与手机端用同一个本机 IP）：
+启动后，终端会同时打印 IPv4 与 IPv6 两套地址（主地址在前，另一族另起一行）：
 
-- 管理端：`http://<局域网IP>:8787/`
-- 手机端：`https://<局域网IP>:8443/m/`
-- 手机证书设置页：`http://<局域网IP>:8787/setup`
+```
+  管理端:   http://[240e:358:d63f:b00::1]:8787/
+            http://192.168.1.7:8787/
+  手机端:   https://[240e:358:d63f:b00::1]:8443/m/
+            https://192.168.1.7:8443/m/
+  监听:     HTTP 0.0.0.0:8787  [::]:8787
+```
+
+二维码默认用 `address_family` 指定的那一族（默认 IPv6）。手机和电脑在同一 Wi-Fi/网段时，
+IPv4 与 IPv6 地址都可以直接打开；如果所在网络没有 IPv6，就用终端里的 IPv4 那行。
 
 登录页和顶栏「手机端」按钮会显示手机端二维码；手机与 Mac 连同一 Wi-Fi 扫码即可打开扫码页。
 

@@ -3,8 +3,9 @@ mod config;
 mod console;
 mod embed;
 mod firewall;
+mod net;
 
-use std::net::{IpAddr, SocketAddr};
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -241,18 +242,14 @@ async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()>
     let cert_path = PathBuf::from(&config.server.cert_path);
     let key_path = PathBuf::from(&config.server.key_path);
 
-    let bind_ip: IpAddr = config
-        .server
-        .bind
-        .parse()
-        .with_context(|| format!("server.bind 不是合法 IP: {}", config.server.bind))?;
+    // 监听地址：主地址 + 可选的 IPv6 地址（默认双栈）。
+    let bind_ips = net::bind_addresses(&config.server.bind, &config.server.bind_ipv6)?;
     let public_host = tls.host.clone();
     let mobile_url = if https_enabled {
         format!("https://{public_host}:{}/m/", config.server.https_port)
     } else {
         format!("http://{public_host}:{}/m/", config.server.http_port)
     };
-    let setup_url = format!("http://{public_host}:{}/setup", config.server.http_port);
 
     let state = Arc::new(ApiState {
         metadata: service,
@@ -270,26 +267,30 @@ async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()>
 
     let app = build_router(&config, state);
 
-    let http_addr = SocketAddr::new(bind_ip, config.server.http_port);
-    let http_listener = tokio::net::TcpListener::bind(http_addr)
-        .await
-        .with_context(|| format!("监听 HTTP {http_addr} 失败"))?;
+    // 先为每个地址绑定 HTTP 端口：主地址失败直接退出，附加地址失败只告警（例如系统没有 IPv6）。
+    let mut http_listeners = Vec::new();
+    for (index, ip) in bind_ips.iter().enumerate() {
+        let addr = SocketAddr::new(*ip, config.server.http_port);
+        match std::net::TcpListener::bind(addr) {
+            Ok(listener) => {
+                listener
+                    .set_nonblocking(true)
+                    .with_context(|| format!("设置 {addr} 非阻塞失败"))?;
+                http_listeners.push((addr, listener));
+            }
+            Err(error) if index == 0 => {
+                return Err(error).with_context(|| format!("监听 HTTP {addr} 失败"));
+            }
+            Err(error) => {
+                tracing::warn!(%addr, %error, "附加地址监听 HTTP 失败，已跳过（服务继续在其它地址上运行）");
+            }
+        }
+    }
 
-    print_banner(
-        &config,
-        &mobile_url,
-        &setup_url,
-        https_enabled,
-        home,
-        bootstrapped,
-        &tls,
-    );
-
-    let http_server = axum::serve(http_listener, app.clone());
-
+    let mut https_listeners = Vec::new();
+    let mut tls_config = None;
     if https_enabled {
-        let https_addr = SocketAddr::new(bind_ip, config.server.https_port);
-        let tls_config = RustlsConfig::from_pem_file(&cert_path, &key_path)
+        let tls = RustlsConfig::from_pem_file(&cert_path, &key_path)
             .await
             .with_context(|| {
                 format!(
@@ -298,16 +299,69 @@ async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()>
                     key_path.display()
                 )
             })?;
-        tracing::info!("HTTPS 监听 https://{https_addr}/m/");
-        let https_server =
-            axum_server::bind_rustls(https_addr, tls_config).serve(app.into_make_service());
-
-        tokio::select! {
-            result = http_server => result?,
-            result = https_server => result?,
+        for (index, ip) in bind_ips.iter().enumerate() {
+            let addr = SocketAddr::new(*ip, config.server.https_port);
+            match std::net::TcpListener::bind(addr) {
+                Ok(listener) => {
+                    listener
+                        .set_nonblocking(true)
+                        .with_context(|| format!("设置 {addr} 非阻塞失败"))?;
+                    https_listeners.push((addr, listener));
+                }
+                Err(error) if index == 0 => {
+                    return Err(error).with_context(|| format!("监听 HTTPS {addr} 失败"));
+                }
+                Err(error) => {
+                    tracing::warn!(%addr, %error, "附加地址监听 HTTPS 失败，已跳过");
+                }
+            }
         }
-    } else {
-        http_server.await?;
+        tls_config = Some(tls);
+    }
+
+    print_banner(
+        &config,
+        https_enabled,
+        home,
+        bootstrapped,
+        &tls,
+        &http_listeners,
+        &https_listeners,
+    );
+
+    // 每个地址一个监听任务；任一端口被占用/出错都只记录，不影响其它地址。
+    let mut tasks = Vec::new();
+    for (addr, listener) in http_listeners {
+        let app = app.clone();
+        let listener = tokio::net::TcpListener::from_std(listener)
+            .with_context(|| format!("接管 HTTP {addr} 失败"))?;
+        tracing::info!(%addr, "HTTP 监听");
+        tasks.push(tokio::spawn(async move {
+            if let Err(error) = axum::serve(listener, app).await {
+                tracing::error!(%addr, %error, "HTTP 服务退出");
+            }
+        }));
+    }
+    if let Some(tls_config) = tls_config {
+        for (addr, listener) in https_listeners {
+            tracing::info!(%addr, "HTTPS 监听");
+            let app = app.clone();
+            let tls_config = tls_config.clone();
+            tasks.push(tokio::spawn(async move {
+                match axum_server::from_tcp_rustls(listener, tls_config) {
+                    Ok(server) => {
+                        if let Err(error) = server.serve(app.into_make_service()).await {
+                            tracing::error!(%addr, %error, "HTTPS 服务退出");
+                        }
+                    }
+                    Err(error) => tracing::error!(%addr, %error, "HTTPS 服务创建失败"),
+                }
+            }));
+        }
+    }
+
+    for task in tasks {
+        let _ = task.await;
     }
 
     Ok(())
@@ -636,22 +690,55 @@ fn log_firewall_outcome(outcome: firewall::FirewallOutcome) {
 
 fn print_banner(
     config: &Config,
-    mobile_url: &str,
-    setup_url: &str,
     https_enabled: bool,
     home: &embed::RuntimeHome,
     bootstrapped: bool,
     tls: &certgen::TlsOutcome,
+    http_listeners: &[(SocketAddr, std::net::TcpListener)],
+    https_listeners: &[(SocketAddr, std::net::TcpListener)],
 ) {
-    // 管理端与手机端用同一个地址（public_host，未配置时为探测到的本机 IP），
-    // 这样终端里打印的链接直接可以在局域网内的任何设备上打开，也不会因 127.0.0.1 让人以为只能本机用。
-    let admin_url = format!("http://{}:{}/", tls.host, config.server.http_port);
+    // 管理端与手机端用同一个主地址（public_host 或 address_family 选出的那一族）；
+    // 另一族（通常是 IPv4/IPv6 中的另一个）也打印出来，方便按网络情况挑一个能通的。
+    let scheme = if https_enabled { "https" } else { "http" };
+    let web_port = if https_enabled {
+        config.server.https_port
+    } else {
+        config.server.http_port
+    };
+    let secondary = tls.secondary_host.as_deref();
+    let admin_urls = (
+        format!("http://{}:{}/", tls.host, config.server.http_port),
+        secondary.map(|host| format!("http://{host}:{}/", config.server.http_port)),
+    );
+    let mobile_urls = (
+        format!("{scheme}://{}:{web_port}/m/", tls.host),
+        secondary.map(|host| format!("{scheme}://{host}:{web_port}/m/")),
+    );
+    let setup_urls = (
+        format!("http://{}:{}/setup", tls.host, config.server.http_port),
+        secondary.map(|host| format!("http://{host}:{}/setup", config.server.http_port)),
+    );
+
     println!();
     println!("  Einsteinium Library · 馆藏管理与扫码采编");
     println!("  ------------------------------------------------");
-    println!("  管理端:   {admin_url}");
-    println!("  手机端:   {mobile_url}");
-    println!("  手机设置: {setup_url}");
+    println!("  管理端:   {}", admin_urls.0);
+    print_extra_url(admin_urls.1.as_deref());
+    println!("  手机端:   {}", mobile_urls.0);
+    print_extra_url(mobile_urls.1.as_deref());
+    println!("  手机设置: {}", setup_urls.0);
+    print_extra_url(setup_urls.1.as_deref());
+    let listening = |listeners: &[(SocketAddr, std::net::TcpListener)]| {
+        listeners
+            .iter()
+            .map(|(addr, _)| addr.to_string())
+            .collect::<Vec<_>>()
+            .join("  ")
+    };
+    println!("  监听:     HTTP {}", listening(http_listeners));
+    if https_enabled {
+        println!("            HTTPS {}", listening(https_listeners));
+    }
     println!(
         "  HTTPS:    {}",
         if https_enabled {
@@ -684,6 +771,13 @@ fn print_banner(
     }
     println!("  提示:     手机与电脑需在同一 Wi-Fi；首次查询需能访问书目源。");
     println!();
+}
+
+/// 打印"另一族地址"那一行（与上一行的标签缩进对齐）。
+fn print_extra_url(url: Option<&str>) {
+    if let Some(url) = url {
+        println!("            {url}");
+    }
 }
 
 #[cfg(test)]

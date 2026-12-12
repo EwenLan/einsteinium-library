@@ -15,18 +15,26 @@ pub struct Config {
 
 #[derive(Debug, Deserialize)]
 pub struct ServerConfig {
+    /// 主监听地址（IPv4 或 IPv6）。
     #[serde(default = "default_bind")]
     pub bind: String,
+    /// 额外的 IPv6 监听地址（默认 `::`）；留空 = 不监听 IPv6。
+    /// `bind` 本身就是 IPv6 时忽略此项。
+    #[serde(default = "default_bind_ipv6")]
+    pub bind_ipv6: String,
     pub http_port: u16,
     pub https_port: u16,
     #[serde(default = "default_true")]
     pub enable_https: bool,
     #[serde(default)]
     pub cookie_secure: bool,
-    /// 手机访问用的地址（IP 或主机名）。空 = 启动时自动探测本机局域网 IP。
+    /// 手机访问用的地址（IP 或主机名）。空 = 启动时自动探测本机地址。
     /// 它同时决定证书 SAN、二维码 / `/setup` 页里给出的 URL。
     #[serde(default)]
     pub public_host: String,
+    /// `public_host` 为空时，二维码 / 主地址用哪一族：`ipv6`（默认）或 `ipv4`。
+    #[serde(default = "default_address_family")]
+    pub address_family: String,
     pub cert_path: String,
     pub key_path: String,
     #[serde(default = "default_ca_path")]
@@ -115,12 +123,22 @@ impl Config {
         if config.server.http_port == 0 || config.server.https_port == 0 {
             anyhow::bail!("端口不能为 0");
         }
+        // 提前校验地址族，避免服务起来后才发现配错。
+        crate::net::AddressFamily::parse(&config.server.address_family)?;
         Ok(config)
     }
 }
 
 fn default_bind() -> String {
     "0.0.0.0".to_string()
+}
+
+fn default_bind_ipv6() -> String {
+    "::".to_string()
+}
+
+fn default_address_family() -> String {
+    "ipv6".to_string()
 }
 
 fn default_true() -> bool {

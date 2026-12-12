@@ -1,11 +1,17 @@
 [server]
+# 主监听地址：默认 IPv4 全地址。也可以写 IPv6 地址（如 "::"）。
 bind = "0.0.0.0"
+# 额外的 IPv6 监听地址：默认同时监听 IPv6。留空 = 只监听上面的 bind。
+bind_ipv6 = "::"
 http_port = 8787
 https_port = 8443
 enable_https = true
-# 手机访问用的地址：填局域网 IP（如 192.168.1.20），或填写主机名。
-# 留空 = 启动时自动探测本机局域网 IP。它同时决定证书 SAN、二维码与 /setup 页里的 URL。
+# 手机访问用的地址：填局域网 IP（如 192.168.1.20）或主机名。留空 = 启动时自动探测。
+# 它同时决定证书 SAN、二维码与 /setup 页里的 URL。
 public_host = ""
+# public_host 为空时，二维码（以及主地址）用哪一族：ipv6（默认）或 ipv4。
+# 另一族的地址仍会打印在终端里，证书 SAN 也会同时包含 IPv4 与 IPv6，所以两种地址都能访问。
+address_family = "ipv6"
 cert_path = "certs/elib-cert.pem"
 key_path = "certs/elib-key.pem"
 ca_path = "certs/elib-ca.crt"
