@@ -118,10 +118,12 @@ impl Default for ServeArgs {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // 必须在任何输出之前：双击启动时控制台默认是 GBK(936)，而程序写 UTF-8 → 乱码。
-    console::use_utf8_output();
+    // 必须在任何输出之前：双击启动时控制台默认是 GBK(936)，而程序写 UTF-8 → 乱码；
+    // 同时决定日志是否带 ANSI 颜色（控制台不支持 VT 转义时关掉，避免把 `ESC[33m` 当文字打印）。
+    let ansi = console::prepare().ansi;
 
     tracing_subscriber::fmt()
+        .with_ansi(ansi)
         .with_env_filter(
             EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| EnvFilter::new("info,elib_server=debug,elib_api=debug")),
@@ -738,6 +740,19 @@ fn print_banner(
     println!("  监听:     HTTP {}", listening(http_listeners));
     if https_enabled {
         println!("            HTTPS {}", listening(https_listeners));
+    }
+    // 只在真的有控制台时提示：方便用户/支持人员确认"编码到底切没切、颜色会不会被当文字打印"。
+    let console_state = console::state();
+    if console_state.code_page != 0 {
+        println!(
+            "  控制台:   代码页 {}（UTF-8）· ANSI 颜色 {}",
+            console_state.code_page,
+            if console_state.ansi {
+                "可用"
+            } else {
+                "已关闭（控制台不支持 VT 转义）"
+            }
+        );
     }
     println!(
         "  HTTPS:    {}",

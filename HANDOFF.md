@@ -696,6 +696,32 @@ pnpm start
 - **下一步**：下次双击任一新目录的 exe 时点一次「是」，应看到 `INFO 已通过 UAC 提权写入 Windows 入站防火墙规则`，
   之后启动不再询问。
 
+### 2026-12-10 · 复核双击乱码：区分"编码"与"ANSI 转义"，并回答 manifest 问题
+
+- **问题**：用户反馈双击启动时控制台仍乱码，并问是否需要给 exe 加 manifest 启用 UTF-8。
+- **实测（这台机器）**：
+  - 用一个独立 Rust 探针、以 `ShellExecute`（等价资源管理器双击）方式启动到**全新控制台**，测得
+    `cp_before=936` → `SetConsoleOutputCP(65001)` 成功 → `cp_after=65001`；同时 `mode_before=0x7`，
+    说明新控制台的 `ENABLE_VIRTUAL_TERMINAL_PROCESSING` **本来就是开的**。
+  - 用 Win32 读取该控制台的屏幕缓冲（另一进程 `AttachConsole` + `ReadConsoleOutputCharacterW`）：
+    中文横幅、中文日志全部正常，缓冲里既没有乱码字符也没有字面 ESC 序列。
+  - 重定向到文件时日志里 ESC 字节数为 **0**（tracing 在非终端下不加颜色）。
+  - 结论：当前构建在本机的双击窗口里渲染是正常的；用户此前粘贴日志里的 `[2m`/`[33m` 更可能是
+    "从终端复制到聊天窗口"时把 ANSI 转义一起复制了（终端里它们是颜色，复制出来是字面量）。
+- **仍然加固了两处**（防止在旧控制台/受限终端上出现"ESC 序列当文字"这一类乱码）：
+  - 把 `console::use_utf8_output()` 升级为 `console::prepare() -> ConsoleState`：切代码页之外，
+    主动 `SetConsoleMode(ENABLE_VIRTUAL_TERMINAL_PROCESSING)`；**开不起来就让 tracing 关掉 ANSI**
+    （`.with_ansi(false)`），重定向场景也关；
+  - 横幅新增一行 `控制台: 代码页 65001（UTF-8）· ANSI 颜色 可用/已关闭`（仅真有控制台时打印），
+    排障时能直接看出状态。
+- **关于 manifest**：**不需要** `<activeCodePage>UTF-8</activeCodePage>`。它影响的是进程 A-API 代码页与
+  新控制台的初始代码页；本程序写的是自己产生的 UTF-8 字节、代码页由 `SetConsoleOutputCP` 显式切换，
+  渲染路径相同，加清单没有额外效果（还要 Windows 10 1903+）。理由已写入 DESIGN 12.4。
+- **验证**：`cargo test`（server 38）+ `fmt`/`clippy -D warnings` 通过；重定向日志 0 个 ESC 字节；
+  已用 `ShellExecute` 真双击方式启动安装版（横幅应出现上面那行"控制台"状态）。
+- **待用户确认**：如果双击窗口里中文是**方块（□□□）**而不是乱码 → 控制台字体缺 CJK 字形（换字体即可）；
+  如果仍是乱码 → 请把横幅里 `控制台:` 那行内容与窗口里 `chcp` 的输出发我，再定位。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

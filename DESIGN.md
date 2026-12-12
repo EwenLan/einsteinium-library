@@ -1251,10 +1251,24 @@ HTTPS 都能通过校验。
 提供 `config.toml`），因此**不需要任何启动参数**。需要显式指定配置时才用
 `einsteinium-library.exe serve --config <路径>`。
 
-控制台编码：`main` 的第一步调用 `console::use_utf8_output()`（仅 Windows），在**确实连着控制台**时把输出代码页
-切到 UTF-8（65001）。否则双击启动时控制台是 936(GBK)，会把程序输出的 UTF-8 字节解释成乱码；从 PowerShell 7
-启动看着正常，是因为 pwsh 自己按 UTF-8 解码后重新渲染。stdout 被重定向时 `GetConsoleOutputCP()` 返回 0，
-这里不做任何切换；非 Windows 为空操作。
+控制台准备（`console::prepare()`，`main` 的第一步，仅 Windows 有实际动作）：双击启动时有**两类**不同的"乱码"。
+
+1. **中文乱码**：程序（`println!` / `tracing`）写的是 UTF-8 字节，而中文 Windows 控制台默认代码页是 936（GBK），
+   按 GBK 解释 UTF-8 字节就是乱码。从 PowerShell 7 启动看着正常，是因为 pwsh 自己按 UTF-8 解码后重新渲染。
+   → 在**确实连着控制台**时 `SetConsoleOutputCP(65001)`。stdout 被重定向时 `GetConsoleOutputCP()` 返回 0，不做处理。
+2. **ESC 序列被当文字打印**：`tracing` 默认给日志加 ANSI 颜色，只有控制台开启
+   `ENABLE_VIRTUAL_TERMINAL_PROCESSING` 时才会被解释，否则原样显示成 `←[2m2026-…`，看着也像乱码。
+   → 主动 `SetConsoleMode(… | VT)`；**开不起来就让 tracing 关掉 ANSI**（`.with_ansi(false)`），
+   宁可没有颜色也不要脏输出。重定向场景同样关掉 ANSI，避免日志文件里混进 ESC 字节。
+
+横幅里会打印一行 `控制台: 代码页 65001（UTF-8）· ANSI 颜色 可用`，只在真有控制台时出现——排障时一眼能确认
+"到底切没切、颜色会不会被当文字打印"。如果中文显示成方块（□□□）而不是乱码，那是**字体**缺少 CJK 字形，
+不是编码问题：在窗口属性里换成 `Consolas`/`新宋体` 即可。
+
+**不采用 `<activeCodePage>UTF-8</activeCodePage>` 清单**：该清单项影响的是进程 A-API 代码页（`GetACP()`）
+与新控制台的初始代码页，而本程序输出的是自己写的字节、代码页由 `SetConsoleOutputCP` 显式切换，走同一条渲染
+路径，所以清单不会带来额外效果；它还要求 Windows 10 1903+，并会顺带改变子进程（如 `netsh`）的 A 代码页，
+收益为零而变量更多。
 
 构建期（`crates/server/build.rs`）把下列内容编进二进制：
 
