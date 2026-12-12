@@ -762,6 +762,35 @@ pnpm start
   截图存 `dist/ui-shot/book-list-columns.png`（dist 不进仓库）。`cargo test --workspace` 与 `fmt`/`clippy` 未受影响。
 - **重新打包**：`pnpm package`（新 CSS/JS 已内嵌），安装目录的 `apps/` 已重新释放（`data`、`certs` 保留）。
 
+### 2026-12-10 · 改为"启动即管理员"：删掉运行期 UAC 提权与结果校验
+
+- **问题**：防火墙日志仍报 `等待 UAC 授权超时：规则未确认写入`。根因是 ADR-051 那套"`ShellExecuteW(runas)`
+  拉起提权子进程 + nonce + 轮询"本质在**猜**提权是否发生：`ShellExecuteW(runas)` 在 UAC 弹窗前后就返回，
+  真正提权由系统服务在用户点「是」之后完成，用户慢一点就误报。
+- **用户决定**：程序启动时直接以管理员权限运行，不再检测/校验 UAC。
+- **实现**：
+  - `crates/server/build.rs` 在 **release + MSVC** 构建时追加
+    `cargo:rustc-link-arg=/MANIFESTUAC:level='requireAdministrator'` 与 `/MANIFEST:EMBED`，
+    由链接器直接生成并嵌入 UAC 清单（不需要单独 .manifest 与 mt.exe）。
+    注意开关里**不能带空格**：写成 `... uiAccess='false'` 会让 link.exe 把 `uiAccess='false'` 当成输入文件（LNK1181）。
+  - `firewall.rs` 大删减：移除 `firewall-apply` 隐藏子命令、nonce、`ShellExecuteW` 提权、等待窗口、
+    `ChangedByOther` 兜底、`RequestedElevation`；`ensure` 变成"show（退出码）→ set/add → 成功记状态 / 失败给命令"。
+  - `config.rs` 删除 `firewall_prompt_uac`；`config.toml` 同步（旧配置里残留该键会被 serde 忽略）。
+  - `publish.ps1` 自检改用**同一份源码 + 同一 `ELIB_EMBED_ROOT` 的 debug 构建**（不带清单），
+    否则脚本无法替发布版点 UAC；`启动说明.txt` 增加"双击会弹 UAC，点『是』"。
+- **验证**：
+  - 打包后的 release exe：非管理员上下文 `CreateProcess` 直接被系统拒绝（`请求的操作需要提升`，ERROR_ELEVATION_REQUIRED 740）；
+    用 `Start-Process`（ShellExecute）启动后读进程令牌 = **已提权（管理员）**。
+  - 真实写规则：复制一份 exe/config/certs、删掉状态文件后启动（UAC 点「是」），规则描述被重写为
+    `Einsteinium Library 局域网 HTTP/HTTPS 访问`（不再带 nonce），`data/firewall-applied.txt` 写入 `ports=8443 / profile=any`，
+    日志无任何超时警告。
+  - debug 构建（无清单）未提权时：`WARN 未能写入 Windows 入站防火墙规则 … netsh 退出码 1：请求的操作需要提升` +
+    可复制命令，服务照常启动。
+  - `pnpm package` 自检改用 debug 版后通过（单端口 4 条路径 200、建号、资源释放）。
+  - `cargo test --workspace` 62 passed、`fmt`/`clippy -D warnings` 干净。
+- **代价（已告知用户）**：整个服务进程持有管理员令牌。不想如此就把 `manage_firewall` 设为 `false` 并自行放行端口。
+- **文档**：DESIGN 12.5 重写、ADR-054（取代 ADR-051）、README、TASKS M10-10、HANDOFF。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

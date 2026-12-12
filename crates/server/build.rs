@@ -12,6 +12,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=ELIB_EMBED_ROOT");
 
+    embed_admin_manifest();
+
     let manifest_dir = PathBuf::from(
         std::env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR 由 cargo 提供"),
     );
@@ -66,6 +68,24 @@ fn main() {
     for watched in ["config.toml", "apps/admin-web/dist", "apps/mobile-web/dist"] {
         println!("cargo:rerun-if-changed={}", root.join(watched).display());
     }
+}
+
+/// release 版 exe 嵌入 `requireAdministrator` 清单：双击即由系统提权（一个 UAC 窗口），
+/// 程序自身从头就是管理员，写防火墙规则不再需要运行期检测/二次启动。
+///
+/// 只在 release + MSVC 目标上启用：debug 构建（`cargo run` / 测试 / 打包自检）保持 asInvoker，
+/// 否则开发与自动化都会被 UAC 卡住。
+fn embed_admin_manifest() {
+    let profile = std::env::var("PROFILE").unwrap_or_default();
+    let target = std::env::var("TARGET").unwrap_or_default();
+    if profile != "release" || !target.ends_with("windows-msvc") {
+        return;
+    }
+    // 由链接器直接生成并嵌入 UAC 清单，省掉单独的 .manifest 文件与 mt.exe。
+    // 注意：不能带空格（link.exe 会把 `uiAccess='false'` 当成另一个输入文件），
+    // 只给 level，uiAccess 默认就是 false。
+    println!("cargo:rustc-link-arg=/MANIFESTUAC:level='requireAdministrator'");
+    println!("cargo:rustc-link-arg=/MANIFEST:EMBED");
 }
 
 fn collect_file(path: &Path, relative: &str, entries: &mut Vec<(String, PathBuf)>) {

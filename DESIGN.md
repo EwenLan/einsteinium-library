@@ -1330,40 +1330,37 @@ Windows 默认拦截未放行的入站连接，表现为"本机浏览器能开�
 
 默认 `firewall_profile = "any"`：Windows 常把陌生 Wi-Fi 标为"公用网络"，只放行专用/域会让手机连不上；只在自己信任的网络里用，或改成 `private,domain` 收窄。
 
-#### UAC 提权（`[server].firewall_prompt_uac = true`，默认）
+#### 以管理员运行（release 版嵌入 `requireAdministrator` 清单）
 
-写防火墙规则必须管理员，但**不让整个服务以管理员身份运行**（它监听网络、解析 HTTP、持有数据库）。
-流程如下（`firewall::ensure`）：
+写防火墙规则必须管理员。**release 版 exe 由 `crates/server/build.rs` 在链接时嵌入
+`/MANIFESTUAC:level='requireAdministrator'`**：双击时 Windows 自己弹出一次 UAC，同意后
+**进程从头就是管理员**，`firewall::ensure` 直接调用 `netsh` 即可。
 
-0. **先看状态文件**：`<data.dir>/firewall-applied.txt` 记录上次成功应用的 `ports` 与 `profile`，
-   若与本次一致且规则仍存在（`netsh show rule` 退出码 0）→ 直接跳过，**不调 `netsh`、不弹 UAC**。
-   否则每次启动都要 `set`，而 `set` 需要管理员，就等于每次启动都弹窗。
-1. **就地尝试** `netsh add/set`：如果用户本来就是"以管理员身份运行"启动的，这一步就成功，**不弹 UAC**；
-2. 失败且允许提示 → `ShellExecuteW(NULL, "runas", 当前 exe, "firewall-apply --ports … --profile … --nonce …", …, SW_HIDE)`
-   拉起一个**只写规则**的提权子进程；UAC 对话框由系统弹出；
-3. 提权子进程（隐藏子命令 `firewall-apply`，不在 `--help` 中展示）只执行一次 `netsh`，不释放资源、不读配置、不建库；
-4. **结果校验**：父进程给本次写入生成一个 8 位随机 `nonce`，子进程把它写进规则描述；父进程轮询
-   `netsh show rule name=… **verbose**` 的输出里是否出现该 `nonce`（字节匹配，与界面语言无关）。
-   *必须带 `verbose`*：规则描述只在 verbose 输出里，普通输出看不到描述。
-5. 后台线程里完成 2~4 步，**主线程立即继续启动服务**（不阻塞启动）。
-6. 等待窗口 **120 秒**，轮询间隔 400ms 起逐步放大到 3s。超时后做一次兜底：若规则内容与提权前不同
-   （`ChangedByOther`，例如另一个实例先写成功）也算成功；规则完全没变才记 WARN 并给出可复制命令。
-   成功则由**未提权的父进程**写入状态文件（提权子进程不写任何文件）。
-7. `firewall_prompt_uac = false` 时跳过 2~6 步，退化为"只警告 + 提示手工执行"。
+因此这里**没有任何运行期提权逻辑**：不再检测是否提权、不再 `ShellExecuteW(runas)` 重新拉起自己、
+也不需要判断"提权子进程是否写成功"（此前基于 `nonce` + 轮询 + 状态比对的那套实现连同 `firewall-apply`
+隐藏子命令一起删除，它反复出现"用户点了『是』却报超时"的误报）。
 
-两个必须遵守的实现约束（都踩过坑）：
+| 行为 | 说明 |
+| --- | --- |
+| 触发条件 | `[server].manage_firewall = true`（默认）且运行在 Windows |
+| 规则 | 固定名 `Einsteinium Library`，`dir=in action=allow protocol=TCP`，`localport` = 单端口（`firewall::web_port`），`profile` = `[server].firewall_profile` |
+| 幂等 | 先 `netsh ... show rule name=...`：退出码 0 视为已存在，用 `set rule ... new localport/profile/description/enable=yes` 刷新；否则 `add rule` |
+| 跳过 | `<data.dir>/firewall-applied.txt` 记录上次成功应用的 `ports`/`profile`；一致且规则仍在 → 完全不动 `netsh` |
+| 失败 | `netsh` 失败（例如 debug 构建没提权、被组策略阻止）只记 WARN + 打印**可直接复制**的命令，不阻断服务启动 |
+| 无黑框 | 调用 `netsh` 加 `CREATE_NO_WINDOW`，双击启动不会闪控制台 |
+| 参数传递 | 按 argv 逐个传（不拼命令行字符串），规则名/描述里的空格与引号不会被拆错 |
 
-- **`ShellExecuteW(runas)` 不会阻塞到用户点「是」**：现代 Windows 上它把提权交给系统的 AppInfo 服务，
-  弹窗出现前后就返回了。因此"发起成功"≠"规则已写入"，**也不允许用很短的超时判定失败**
-  （用 8 秒时，用户慢一点就会看到"已请求管理员权限，但规则未更新"的假失败）。
-- **绝不解析 `netsh` 输出的字段名**：输出会随系统语言与控制台代码页变化——同一台机器上，
-  PowerShell（CP 936）里是 `Profiles: Domain,Private,Public`，而本程序（把控制台切到 UTF-8）里是
-  `配置文件: 域,专用,公用`。所以只用**退出码**（规则存在性）与**我们自己写入的 ASCII nonce**（内容校验）。
+清单只在 **release + MSVC** 上生效：debug 构建（`cargo run`、`cargo test`、打包自检）保持 `asInvoker`，
+否则开发与自动化都会被 UAC 卡住；打包自检因此改用同一份源码 + 同一 `ELIB_EMBED_ROOT` 的 debug 版运行。
 
-安全上只提权了一个执行固定 `netsh` 命令的子进程，且它不写任何用户可控制的路径（避免提权进程的任意文件写入面）。
+**绝不解析 `netsh` 输出的字段名**（踩过坑）：输出会随系统语言与控制台代码页本地化——同一台机器上，
+PowerShell（CP 936）里是 `Profiles: Domain,Private,Public`，而本程序（控制台已切 UTF-8）里是
+`配置文件: 域,专用,公用`。所以只用**退出码**判断规则是否存在。
 
-`netsh` 选择理由：所有 Windows 版本自带、无需新依赖、无 COM/服务依赖；纯函数（端口列表、`netsh` 参数、profile 规范化、`--ports` 解析、nonce 生成、状态匹配、手工命令）都有单测，实际命令与 UAC 只在 Windows 上执行。
+代价：整个服务进程获得管理员令牌（它监听网络、解析 HTTP、持有数据库）。这是用户明确选择的取舍——
+比"运行期二次提权 + 结果校验"简单可靠得多；只想普通用户跑的话把 `manage_firewall` 设为 `false` 并手动放行端口。
 
+`netsh` 选择理由：所有 Windows 版本自带、无需新依赖、无 COM/服务依赖；纯函数（端口选择、`netsh` 参数、profile 规范化、状态匹配、手工命令）都有单测，实际命令只在 Windows 上执行。
 ## 13. 错误码
 
 | code | HTTP | 场景 |

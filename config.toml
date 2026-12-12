@@ -21,11 +21,10 @@ ca_key_path = "certs/elib-ca.key"
 ca_mobileconfig_path = "certs/elib-ca.mobileconfig"
 # 单端口 HTTPS 下 Cookie 一律带 Secure；只有把 enable_https 关掉才需要改成 false
 cookie_secure = true
-# 仅 Windows：启动时自动写入入站防火墙规则，放行 HTTP/HTTPS 端口。
-# 写规则需要管理员：程序只会为"写规则"这一小步弹 UAC 提权（服务本身仍以普通用户运行），
-# 提权成功后再启动就不会再问。设为 false 则只打印警告 + 可手工执行的命令。
+# 仅 Windows：启动时自动写入入站防火墙规则，放行服务端口。
+# 发布版 exe 带 requireAdministrator 清单：双击时系统会弹一次 UAC 把整个进程提升为管理员，
+# 因此写规则总是成功，不需要运行期再提权/校验。设为 false 则完全不动系统防火墙。
 manage_firewall = true
-firewall_prompt_uac = true
 # 仅 Windows：规则生效的网络位置。any = 公用/专用/域都放行（Windows 常把陌生 Wi-Fi 标为"公用"）；
 # 只在自己信任的网络里用，可以改成 "private,domain" 收窄。
 firewall_profile = "any"

@@ -66,16 +66,15 @@ pwsh -File scripts/publish.ps1 -Version 0.2.0    # 可选：指定包名版本
 - `[tls].auto_generate`（默认 `true`）/ `regenerate_on_ip_change`（默认 `true`）：见 [DESIGN.md](DESIGN.md) 12.2；
 - **单端口**：管理端 `/`、手机端 `/m/`、证书安装页 `/setup` 与 `/api/v1` 共用同一个端口，只按路径区分。
   `enable_https = true`（默认）时监听 `https_port`（8443）；关掉则监听 `http_port`（手机实时扫码会降级为拍照）；
-- `[server].manage_firewall`（默认 `true`，**仅 Windows**）/ `firewall_profile`（默认 `any`）/
-  `firewall_prompt_uac`（默认 `true`）：启动时自动写入入站规则，只放行那**一个**端口；
-  写规则需要管理员，程序只为这一步弹 UAC（服务本身仍以普通用户运行，见 DESIGN 12.5）；
+- `[server].manage_firewall`（默认 `true`，**仅 Windows**）/ `firewall_profile`（默认 `any`）：
+  启动时自动写入入站规则，只放行那**一个**端口；写规则需要管理员，而**发布版 exe 自带
+  `requireAdministrator` 清单**——双击时 Windows 直接弹 UAC，程序从头就以管理员身份运行（见 DESIGN 12.5）；
 - `[server].cookie_secure` 默认 `true`（单端口 HTTPS）；只有把 `enable_https` 关掉才需要改成 `false`；
 - 数据库：`data/elib.db`；证书：`certs/elib-ca.crt`、`certs/elib-cert.pem`、`certs/elib-key.pem`。
 
-Windows 首次启动会弹一次 UAC 询问，同意后规则（名 `Einsteinium Library`）写入，之后启动不再询问。
-如果你点了取消、或系统策略不允许，程序只打印一条警告并给出可直接复制的 `netsh ... add rule` 命令，
-不影响服务运行（只是手机可能连不上）。把 `[server].firewall_prompt_uac` 设为 `false` 可关闭弹窗，
-`manage_firewall = false` 则完全交给系统/运维处理。
+**Windows 双击启动时会弹一次 UAC**（exe 清单声明需要管理员），同意后程序以管理员身份运行，防火墙规则
+（名 `Einsteinium Library`）自动写入；每次启动都会问一次，这是 Windows 对管理员程序的固定行为。
+`manage_firewall = false` 则完全不碰系统防火墙，端口由自己放行。
 
 Windows 双击启动时，程序会把控制台的输出代码页切到 UTF-8（65001），所以中文不会再出现乱码；
 如果仍显示成方块，那是控制台字体的问题（在窗口属性里换成 `Consolas`/`新宋体` 即可），与编码无关。

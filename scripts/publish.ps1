@@ -271,6 +271,7 @@ Einsteinium Library $Version ($architecture)
 
 一、启动
   1. 把 exe 放到要当服务器的电脑上，双击 einsteinium-library.exe 即可（不需要任何参数）。
+     双击时 Windows 会弹出 UAC 询问（程序需要管理员权限写防火墙规则），点「是」即可。
      命令行等价写法：einsteinium-library.exe serve
   2. 首次运行会在“运行目录”自动准备：
        config.toml（内置默认值，之后可改）
@@ -359,8 +360,26 @@ if ($SkipSmokeTest) {
         Remove-Item -LiteralPath $smokeDir -Recurse -Force
     }
     New-Item -ItemType Directory -Path $smokeDir -Force | Out-Null
+    # 发布版 exe 带 requireAdministrator 清单：非交互脚本没法替它点 UAC。
+    # 这里用同一份源码 + 同一个 ELIB_EMBED_ROOT 构建 **debug** 版（不带清单）跑自检：
+    # 内嵌资源、首次释放、建号、单端口路径与发布版同源，只是少了优化与管理员清单。
+    Write-Note '自检使用 debug 构建（release 版需要 UAC 确认，脚本无法自动点按）'
+    $previousEmbedRoot = $env:ELIB_EMBED_ROOT
+    $env:ELIB_EMBED_ROOT = $stage
+    try {
+        Invoke-Native -FilePath 'cargo' -Arguments @('build', '-p', 'elib-server') -Title 'cargo build（自检用 debug 版）'
+    } finally {
+        $env:ELIB_EMBED_ROOT = $previousEmbedRoot
+    }
+    $smokeSource = Join-Path $root 'target/debug/elib-server.exe'
+    if (-not (Test-Path -LiteralPath $smokeSource)) {
+        $smokeSource = Join-Path $root 'target/debug/elib-server'
+    }
+    if (-not (Test-Path -LiteralPath $smokeSource)) {
+        throw "找不到自检用的 debug 可执行文件: $smokeSource"
+    }
     $smokeExe = Join-Path $smokeDir 'einsteinium-library.exe'
-    Copy-Item -LiteralPath $packageExe -Destination $smokeExe -Force
+    Copy-Item -LiteralPath $smokeSource -Destination $smokeExe -Force
 
     # 单端口模型：HTTPS 启用时只监听 https_port，管理端 `/` 与手机端 `/m/` 共用这个端口。
     $webPort = Get-FreeTcpPort

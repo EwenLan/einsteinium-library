@@ -842,6 +842,27 @@
 
 ---
 
+---
+
+## ADR-054 发布版 exe 以管理员身份运行（清单），删除运行期 UAC 提权与结果校验
+
+- **状态**：Accepted（取代 ADR-051 的"只提权写规则那一步"）
+- **日期**：2026-12-10
+- **背景**：ADR-051 的做法是"服务以普通用户运行，只在写规则时 `ShellExecuteW(runas)` 拉起提权子进程，再用 nonce + 轮询校验是否写成功"。实测反复出现假失败：`ShellExecuteW(runas)` 在 UAC 弹窗出现前后就返回（真正提权由系统的 AppInfo 服务在用户点「是」之后完成），用户点得慢一点，父进程的等待窗口就过期，日志报"等待 UAC 授权超时：规则未确认写入"——规则其实写进去了。
+- **决策**：
+  - release 版 exe 由 `crates/server/build.rs` 在链接时嵌入 `/MANIFESTUAC:level='requireAdministrator'`：双击时由 Windows 弹出一次 UAC，**进程从头就是管理员**。
+  - 防火墙代码直接调用 `netsh`，**删除**整套运行期提权与校验：`firewall-apply` 隐藏子命令、nonce、轮询等待、`ChangedByOther` 兜底、`firewall_prompt_uac` 配置项全部移除。
+  - 仍保留 `<data.dir>/firewall-applied.txt`：端口/profile 没变且规则仍在时跳过 `netsh`（少打扰系统）。
+  - 清单只在 **release + MSVC** 生效：debug（`cargo run`、`cargo test`、打包自检）保持 `asInvoker`，否则开发与自动化会被 UAC 卡住；打包自检改为使用同一份源码 + 同一 `ELIB_EMBED_ROOT` 的 debug 版。
+- **后果**：
+  - 用户只需在启动时点一次 UAC，规则写入必然成功；不再有"点了『是』仍报超时"的误报。
+  - 整个服务进程持有管理员令牌（监听网络、解析 HTTP、持有数据库）。这是明确的取舍：换来实现简单、行为确定。不想提权的话把 `manage_firewall` 设为 `false`，自行放行端口。
+  - 非管理工作（`admin create` / `reset-password`）也会要求管理员，可接受。
+  - 打包自检不再直接验证发布产物本身（改用 debug 版），因为非交互脚本无法替发布版点 UAC；内嵌资源与业务路径同源。
+- **被否方案**：
+  - 继续用 ADR-051 的运行期提权 + 更长等待：本质是"猜"提权是否发生，仍有误报窗口；
+  - 启动时 `ShellExecuteW(runas)` 重新拉起自己：父进程必须先退出让出端口，用户点「否」时程序会静默不启动（没有提示），体验更差；
+  - 仅在 `--elevate` 参数下手动提权：用户明确要求"启动即管理员"，不接受额外参数。
 ## 待决事项
 
 以下问题尚未形成决策，等待用户确认；确认后新增 ADR 并更新 `DESIGN.md`：
