@@ -272,7 +272,9 @@ pub fn ensure(config: &Config) -> FirewallOutcome {
 
     let ports = ports_argument(&allowed_ports(config));
     let profile = normalize_profile(&config.server.firewall_profile);
-    let exists = rule_exists();
+    // 一次 `show rule ... verbose` 同时拿到"是否存在"和"当前内容"，后面判断覆盖与校验都用它。
+    let observed = observe_rule();
+    let exists = observed.is_some();
 
     // 0) 上次已经成功应用过同样的配置、且规则还在 → 什么都不做（不会弹 UAC）。
     //    改规则需要管理员，若每次启动都调 `set` 就会每次弹窗，这里靠状态文件避免。
@@ -323,14 +325,15 @@ pub fn ensure(config: &Config) -> FirewallOutcome {
 
     // 2) 需要管理员：在后台线程里拉起只写规则的提权子进程（会弹 UAC）。
     //
-    //    这里不能同步等待：ShellExecuteW 会一直阻塞到用户点了 UAC 才返回。
-    //    如果用户不在电脑前，同步等待会让整个服务起不来——那是比"手机连不上"更糟的失败模式。
-    //    所以立即返回，由后台线程负责"请求提权 → 用 nonce 确认结果 → 打日志"。
+    //    这里不能同步等待：不能阻塞服务启动。
+    //    注意 `ShellExecuteW(runas)` 在 UAC 弹窗出现前后就返回了（真正的提权由系统的 AppInfo 服务
+    //    在用户点「是」之后完成），所以**不能用一个很短的超时判断成功**——用户看弹窗、点确认
+    //    花十几秒很正常，超时太短会把已经成功的写入报成失败。
     let arguments = format!("firewall-apply --ports {ports} --profile {profile} --nonce {nonce}");
     tracing::info!(
         %ports,
         %profile,
-        "写防火墙规则需要管理员权限，正在请求 UAC 授权（请在弹窗中确认）"
+        "写防火墙规则需要管理员权限，正在请求 UAC 授权（请在弹窗中确认，最多等 2 分钟）"
     );
 
     let hint = manual_add_command(&ports, &profile);
@@ -338,21 +341,32 @@ pub fn ensure(config: &Config) -> FirewallOutcome {
     let background_ports = ports.clone();
     let background_profile = profile.clone();
     let background_data_dir = config.data.dir.clone();
+    // 提权之前的规则快照：用于"这次到底有没有变化"的兜底判断（可能被另一个实例写入）。
+    let before = observe_rule();
     std::thread::spawn(move || match launch_elevated(&arguments) {
-        Ok(()) => {
-            if wait_for_nonce(&background_nonce, std::time::Duration::from_secs(8)) {
+        Ok(()) => match wait_for_rule_update(&background_nonce, &before, ELEVATION_WAIT) {
+            RuleUpdate::Confirmed => {
                 record_state(&background_data_dir, &background_ports, &background_profile);
                 tracing::info!(
                     rule = RULE_NAME,
                     "已通过 UAC 提权写入 Windows 入站防火墙规则"
                 );
-            } else {
-                tracing::warn!(
-                    hint = %hint,
-                    "已请求管理员权限，但规则未在 8 秒内更新（可能被组策略阻止）；可以手工执行提示里的命令"
+            }
+            RuleUpdate::ChangedByOther => {
+                record_state(&background_data_dir, &background_ports, &background_profile);
+                tracing::info!(
+                    rule = RULE_NAME,
+                    "Windows 入站防火墙规则已更新（不是本进程的 nonce，可能由另一个实例写入）"
                 );
             }
-        }
+            RuleUpdate::TimedOut => {
+                tracing::warn!(
+                    hint = %hint,
+                    "等待 UAC 授权超时：规则未确认写入。如果你还没在弹窗里点『是』，可以再试一次；\
+                     也可以直接手工执行提示里的命令"
+                );
+            }
+        },
         Err(message) => {
             tracing::warn!(
                 %message,
@@ -365,45 +379,91 @@ pub fn ensure(config: &Config) -> FirewallOutcome {
     FirewallOutcome::RequestedElevation { ports, profile }
 }
 
-/// 同名规则是否存在：用 `netsh show rule` 的退出码判断（找不到时退出码 1，与界面语言无关）。
+/// 等待提权子进程把 nonce 写进规则描述的最长时间。
+///
+/// 用户可能要花一会儿才看到并确认 UAC，这里给足余量；超出后只打 WARN，不影响服务运行。
 #[cfg(windows)]
-fn rule_exists() -> bool {
+const ELEVATION_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// 提权结果判定。
+#[cfg(windows)]
+#[derive(Debug, PartialEq, Eq)]
+enum RuleUpdate {
+    /// 规则描述里出现了本次的 nonce。
+    Confirmed,
+    /// 规则内容变了，但不是本次 nonce（多半是另一个实例先写成功）。
+    ChangedByOther,
+    /// 超时且规则没有任何变化。
+    TimedOut,
+}
+
+/// 读一次带描述的规则输出（`show rule ... verbose` 才有 Description 字段）。
+#[cfg(windows)]
+fn observe_rule() -> Option<Vec<u8>> {
     run_netsh(&[
         "advfirewall".into(),
         "firewall".into(),
         "show".into(),
         "rule".into(),
         format!("name={RULE_NAME}"),
+        "verbose".into(),
     ])
-    .map(|output| output.status.success())
-    .unwrap_or(false)
+    .ok()
+    .filter(|output| output.status.success())
+    .map(|output| output.stdout)
 }
 
-/// 轮询 `show rule` 的输出，直到出现本次 nonce。
+/// 轮询规则，直到出现本次 nonce（或超时）。间隔逐步放大，避免长时间刷 `netsh`。
 #[cfg(windows)]
-fn wait_for_nonce(nonce: &str, timeout: std::time::Duration) -> bool {
-    let deadline = std::time::Instant::now() + timeout;
+fn wait_for_rule_update(
+    nonce: &str,
+    before: &Option<Vec<u8>>,
+    timeout: std::time::Duration,
+) -> RuleUpdate {
+    wait_for_update(observe_rule, nonce, before, timeout)
+}
+
+/// [`wait_for_rule_update`] 的可测试内核：探测函数由外部提供。
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wait_for_update<P>(
+    mut probe: P,
+    nonce: &str,
+    before: &Option<Vec<u8>>,
+    timeout: std::time::Duration,
+) -> RuleUpdate
+where
+    P: FnMut() -> Option<Vec<u8>>,
+{
+    let started = std::time::Instant::now();
+    let mut interval = std::time::Duration::from_millis(400);
     loop {
-        if let Ok(output) = run_netsh(&[
-            "advfirewall".into(),
-            "firewall".into(),
-            "show".into(),
-            "rule".into(),
-            format!("name={RULE_NAME}"),
-            // 规则描述只在 verbose 输出里；不加 verbose 就永远看不到 nonce。
-            "verbose".into(),
-        ]) && contains_bytes(&output.stdout, nonce)
+        if let Some(output) = probe()
+            && contains_bytes(&output, nonce)
         {
-            return true;
+            return RuleUpdate::Confirmed;
         }
-        if std::time::Instant::now() >= deadline {
-            return false;
+        if started.elapsed() >= timeout {
+            // 兜底：规则内容与提权前不同，说明确实有人（可能是另一个实例）写成功了。
+            if let (Some(before), Some(after)) = (before.as_deref(), probe().as_deref())
+                && after != before
+            {
+                return RuleUpdate::ChangedByOther;
+            }
+            return RuleUpdate::TimedOut;
         }
-        std::thread::sleep(std::time::Duration::from_millis(300));
+        std::thread::sleep(interval);
+        interval = (interval * 3 / 2).min(std::time::Duration::from_secs(3));
     }
 }
 
+/// 同名规则是否存在：用 `netsh show rule` 的退出码判断（找不到时退出码 1，与界面语言无关）。
 #[cfg(windows)]
+fn rule_exists() -> bool {
+    observe_rule().is_some()
+}
+
+/// 输出里是否包含指定字节串（nonce 是 ASCII，不受 netsh 输出语言/编码影响）。
+#[cfg_attr(not(windows), allow(dead_code))]
 fn contains_bytes(haystack: &[u8], needle: &str) -> bool {
     let needle = needle.as_bytes();
     !needle.is_empty()
@@ -414,8 +474,9 @@ fn contains_bytes(haystack: &[u8], needle: &str) -> bool {
 
 /// 以管理员身份重新启动本程序（只带 `firewall-apply` 参数），会弹出 UAC。
 ///
-/// 返回 `Err` 表示"没有拿到提权"（用户点了取消），而不是子进程执行失败——
-/// 后者的结果由 [`wait_for_nonce`] 负责确认。
+/// 返回 `Err` 表示"没能发起提权请求"；**成功返回并不代表规则已写入**——
+/// 现代 Windows 上 `ShellExecuteW(runas)` 在 UAC 弹窗出现前后就返回了，真正的提权由系统服务
+/// 在用户点「是」之后完成，所以结果必须由 [`wait_for_rule_update`] 观察规则来确认。
 #[cfg(windows)]
 fn launch_elevated(arguments: &str) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
@@ -433,7 +494,7 @@ fn launch_elevated(arguments: &str) -> Result<(), String> {
     }
 
     const SW_HIDE: i32 = 0;
-    // ShellExecute 的成功返回值是 > 32 的 HINSTANCE；≤ 32 是错误码（取消 UAC 常见为 5 / 1223）。
+    // ShellExecute 的成功返回值是 > 32 的 HINSTANCE；≤ 32 是错误码。
     const SHELL_EXECUTE_MIN_SUCCESS: isize = 32;
 
     let exe = std::env::current_exe().map_err(|error| format!("无法定位当前程序：{error}"))?;
@@ -444,8 +505,8 @@ fn launch_elevated(arguments: &str) -> Result<(), String> {
     let verb = wide(std::ffi::OsStr::new("runas"));
     let parameters = wide(std::ffi::OsStr::new(arguments));
 
-    // SAFETY: 所有指针都指向在本次调用期间保持存活的、以 NUL 结尾的宽字符串；
-    // ShellExecuteW 是阻塞调用，返回后不再引用这些缓冲区。
+    // SAFETY: 所有指针都指向本次调用期间保持存活、以 NUL 结尾的宽字符串；
+    // ShellExecuteW 返回后不再引用这些缓冲区。
     let result = unsafe {
         ShellExecuteW(
             core::ptr::null_mut(),
@@ -461,7 +522,7 @@ fn launch_elevated(arguments: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err(format!(
-            "未能获得管理员权限（ShellExecuteW 返回 {result}，通常是取消了 UAC 提示）"
+            "无法发起提权请求（ShellExecuteW 返回 {result}，可能被安全软件拦截）"
         ))
     }
 }
@@ -651,5 +712,69 @@ mobile_dir = "apps/mobile-web/dist"
         assert!(config.server.manage_firewall);
         assert!(config.server.firewall_prompt_uac);
         assert_eq!(normalize_profile(&config.server.firewall_profile), "any");
+    }
+
+    /// 用户可能过一会儿才点 UAC：只要在等待窗口内出现 nonce 就算成功。
+    #[test]
+    fn confirms_when_nonce_appears() {
+        let mut seen = 0;
+        let probe = move || {
+            seen += 1;
+            // 前两次探测时提权子进程还没写进去，第三次才出现。
+            if seen < 3 {
+                Some(b"Description: old".to_vec())
+            } else {
+                Some(b"Description: new (1a2b3c4d)".to_vec())
+            }
+        };
+        let result = wait_for_update(
+            probe,
+            "1a2b3c4d",
+            &Some(b"Description: old".to_vec()),
+            std::time::Duration::from_secs(5),
+        );
+        assert_eq!(result, RuleUpdate::Confirmed);
+    }
+
+    /// 另一个实例先写成功（描述变了但不是我们的 nonce）→ 也要认，否则会误报失败。
+    #[test]
+    fn accepts_change_written_by_another_instance() {
+        let mut seen = 0;
+        let probe = move || {
+            seen += 1;
+            if seen == 1 {
+                Some(b"Description: before".to_vec())
+            } else {
+                Some(b"Description: from-another-instance (9f9f9f9f)".to_vec())
+            }
+        };
+        let result = wait_for_update(
+            probe,
+            "1a2b3c4d",
+            &Some(b"Description: before".to_vec()),
+            std::time::Duration::ZERO,
+        );
+        assert_eq!(result, RuleUpdate::ChangedByOther);
+    }
+
+    /// 规则完全没变（用户取消 / 被策略阻止）→ 超时。
+    #[test]
+    fn times_out_when_rule_is_untouched() {
+        let unchanged = Some(b"Description: before".to_vec());
+        let probe = move || unchanged.clone();
+        let result = wait_for_update(
+            probe,
+            "1a2b3c4d",
+            &Some(b"Description: before".to_vec()),
+            std::time::Duration::ZERO,
+        );
+        assert_eq!(result, RuleUpdate::TimedOut);
+    }
+
+    /// 连规则都查不到（例如被手工删除且提权失败）→ 超时，而不是 panic。
+    #[test]
+    fn times_out_when_rule_cannot_be_read() {
+        let result = wait_for_update(|| None, "1a2b3c4d", &None, std::time::Duration::ZERO);
+        assert_eq!(result, RuleUpdate::TimedOut);
     }
 }

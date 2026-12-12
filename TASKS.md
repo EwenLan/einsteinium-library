@@ -265,7 +265,7 @@
 | M10-07 | 发布清单与版本号策略 | 备份→迁移→冒烟→回滚步骤明确；CHANGELOG | M10-02 | S | TODO |
 | M10-08 | 备份恢复演练签字 | 真恢复一次；记录耗时与数据校验结果 | M9-05 | S | TODO |
 | M10-09 | 单文件发行包 + 运行期证书（`scripts/publish.ps1`） | 一条命令产出 exe + zip；**双击（无参数）即启动 serve**；空目录释放 config/前端并建库；首次启动自动生成 P-256 CA + 服务器证书 + iOS 描述文件；改 `public_host`/换 IP 重启后自动用原 CA 重签；`auto_generate=false` 时完全交给外部证书；首次启动自动建 `admin`；自检用初始口令真实登录、HTTPS 可用；升级不覆盖已有配置/数据 | M2, M5-08 | M | DONE |
-| M10-10 | Windows 入站防火墙规则（含 UAC 提权） | `manage_firewall=true` 时启动确保规则允许 HTTP/HTTPS 端口；已存在用 `set` 刷新；非管理员时**只提权写规则这一步**（隐藏子命令 `firewall-apply` + `ShellExecuteW runas`，后台线程执行，不阻塞启动），用 nonce（`show rule ... verbose`）校验真的写成功；状态文件命中时跳过、不重复弹窗；取消或失败只 WARN + 可复制命令；已提权时不弹窗；Linux/macOS 不编译该能力；自检不污染本机规则 | M10-09 | M | DONE |
+| M10-10 | Windows 入站防火墙规则（含 UAC 提权） | `manage_firewall=true` 时启动确保规则允许 HTTP/HTTPS 端口；已存在用 `set` 刷新；非管理员时**只提权写规则这一步**（隐藏子命令 `firewall-apply` + `ShellExecuteW runas`，后台线程执行，不阻塞启动），用 nonce（`show rule ... verbose`）校验真的写成功、**等待窗口 120 秒**并在超时后用规则内容变化兜底；状态文件命中时跳过、不重复弹窗；取消或失败只 WARN + 可复制命令；只解析退出码与自写 nonce（netsh 输出会本地化）；Linux/macOS 不编译该能力；自检不污染本机规则 | M10-09 | M | DONE |
 | M10-11 | IPv4 + IPv6 双栈监听与地址展示 | 默认同时监听 `0.0.0.0` 与 `::`（HTTP/HTTPS 各两个）；两族地址都能打开管理端/手机端；某族监听失败只告警不阻断；证书 SAN 同时含 IPv4 与 IPv6 及 `::1`；终端打印两族 URL + 监听列表；`address_family`（默认 `ipv6`）决定二维码/主地址；只绑回环时 IPv6 收窄为 `::1` | M10-09 | M | DONE |
 
 **M10 出口**：管理员可在 30 分钟内完成安装、建账号、导入、打印标签、借还、备份。
