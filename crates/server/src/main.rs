@@ -160,7 +160,6 @@ async fn main() -> anyhow::Result<()> {
 async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
     let config_path = resolve_config_path(&args.config);
     let config = Config::load(&config_path)?;
-    log_firewall_outcome(firewall::ensure(&config));
     let pool = open_pool(&config).await?;
 
     let timeout = Duration::from_secs(config.metadata.timeout_seconds);
@@ -244,14 +243,17 @@ async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()>
     let cert_path = PathBuf::from(&config.server.cert_path);
     let key_path = PathBuf::from(&config.server.key_path);
 
+    // 防火墙放在 TLS 准备之后：单端口模型下要知道"实际"监听的是 https_port 还是 http_port。
+    log_firewall_outcome(firewall::ensure(&config, https_enabled));
+
     // 监听地址：主地址 + 可选的 IPv6 地址（默认双栈）。
     let bind_ips = net::bind_addresses(&config.server.bind, &config.server.bind_ipv6)?;
     let public_host = tls.host.clone();
-    let mobile_url = if https_enabled {
-        format!("https://{public_host}:{}/m/", config.server.https_port)
-    } else {
-        format!("http://{public_host}:{}/m/", config.server.http_port)
-    };
+    // 单端口：管理端 `/`、手机端 `/m/`、证书页 `/setup` 与 `/api/v1` 全部走同一个协议+端口，
+    // 用路径区分两套页面。启用 HTTPS 时就是 https_port，否则退回 http_port（手机实时扫码会降级）。
+    let web_port = firewall::web_port(&config, https_enabled);
+    let scheme = if https_enabled { "https" } else { "http" };
+    let mobile_url = format!("{scheme}://{public_host}:{web_port}/m/");
 
     let state = Arc::new(ApiState {
         metadata: service,
@@ -269,96 +271,81 @@ async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()>
 
     let app = build_router(&config, state);
 
-    // 先为每个地址绑定 HTTP 端口：主地址失败直接退出，附加地址失败只告警（例如系统没有 IPv6）。
-    let mut http_listeners = Vec::new();
+    // 单端口的 TLS 配置（HTTP 模式下为 None）。
+    let tls_config = if https_enabled {
+        Some(
+            RustlsConfig::from_pem_file(&cert_path, &key_path)
+                .await
+                .with_context(|| {
+                    format!(
+                        "加载 TLS 证书失败: {} / {}",
+                        cert_path.display(),
+                        key_path.display()
+                    )
+                })?,
+        )
+    } else {
+        None
+    };
+
+    // 为每个监听地址绑定同一个端口：主地址失败直接退出，附加地址失败只告警（例如系统没有 IPv6）。
+    let mut listeners = Vec::new();
     for (index, ip) in bind_ips.iter().enumerate() {
-        let addr = SocketAddr::new(*ip, config.server.http_port);
+        let addr = SocketAddr::new(*ip, web_port);
         match std::net::TcpListener::bind(addr) {
             Ok(listener) => {
                 listener
                     .set_nonblocking(true)
                     .with_context(|| format!("设置 {addr} 非阻塞失败"))?;
-                http_listeners.push((addr, listener));
+                listeners.push((addr, listener));
             }
             Err(error) if index == 0 => {
-                return Err(error).with_context(|| format!("监听 HTTP {addr} 失败"));
+                return Err(error).with_context(|| format!("监听 {scheme}://{addr} 失败"));
             }
             Err(error) => {
-                tracing::warn!(%addr, %error, "附加地址监听 HTTP 失败，已跳过（服务继续在其它地址上运行）");
+                tracing::warn!(%addr, %error, "附加地址监听失败，已跳过（服务继续在其它地址上运行）");
             }
         }
-    }
-
-    let mut https_listeners = Vec::new();
-    let mut tls_config = None;
-    if https_enabled {
-        let tls = RustlsConfig::from_pem_file(&cert_path, &key_path)
-            .await
-            .with_context(|| {
-                format!(
-                    "加载 TLS 证书失败: {} / {}",
-                    cert_path.display(),
-                    key_path.display()
-                )
-            })?;
-        for (index, ip) in bind_ips.iter().enumerate() {
-            let addr = SocketAddr::new(*ip, config.server.https_port);
-            match std::net::TcpListener::bind(addr) {
-                Ok(listener) => {
-                    listener
-                        .set_nonblocking(true)
-                        .with_context(|| format!("设置 {addr} 非阻塞失败"))?;
-                    https_listeners.push((addr, listener));
-                }
-                Err(error) if index == 0 => {
-                    return Err(error).with_context(|| format!("监听 HTTPS {addr} 失败"));
-                }
-                Err(error) => {
-                    tracing::warn!(%addr, %error, "附加地址监听 HTTPS 失败，已跳过");
-                }
-            }
-        }
-        tls_config = Some(tls);
     }
 
     print_banner(
-        &config,
         https_enabled,
+        web_port,
         home,
         bootstrapped,
         &tls,
-        &http_listeners,
-        &https_listeners,
+        &listeners,
     );
 
-    // 每个地址一个监听任务；任一端口被占用/出错都只记录，不影响其它地址。
+    // 每个地址一个监听任务；任一地址出错都只记录，不影响其它地址。
     let mut tasks = Vec::new();
-    for (addr, listener) in http_listeners {
+    for (addr, listener) in listeners {
         let app = app.clone();
-        let listener = tokio::net::TcpListener::from_std(listener)
-            .with_context(|| format!("接管 HTTP {addr} 失败"))?;
-        tracing::info!(%addr, "HTTP 监听");
-        tasks.push(tokio::spawn(async move {
-            if let Err(error) = axum::serve(listener, app).await {
-                tracing::error!(%addr, %error, "HTTP 服务退出");
-            }
-        }));
-    }
-    if let Some(tls_config) = tls_config {
-        for (addr, listener) in https_listeners {
-            tracing::info!(%addr, "HTTPS 监听");
-            let app = app.clone();
-            let tls_config = tls_config.clone();
-            tasks.push(tokio::spawn(async move {
-                match axum_server::from_tcp_rustls(listener, tls_config) {
-                    Ok(server) => {
-                        if let Err(error) = server.serve(app.into_make_service()).await {
-                            tracing::error!(%addr, %error, "HTTPS 服务退出");
+        match &tls_config {
+            Some(tls_config) => {
+                tracing::info!(%addr, "HTTPS 监听（管理端 / + 手机端 /m/）");
+                let tls_config = tls_config.clone();
+                tasks.push(tokio::spawn(async move {
+                    match axum_server::from_tcp_rustls(listener, tls_config) {
+                        Ok(server) => {
+                            if let Err(error) = server.serve(app.into_make_service()).await {
+                                tracing::error!(%addr, %error, "HTTPS 服务退出");
+                            }
                         }
+                        Err(error) => tracing::error!(%addr, %error, "HTTPS 服务创建失败"),
                     }
-                    Err(error) => tracing::error!(%addr, %error, "HTTPS 服务创建失败"),
-                }
-            }));
+                }));
+            }
+            None => {
+                tracing::info!(%addr, "HTTP 监听（管理端 / + 手机端 /m/）");
+                let listener = tokio::net::TcpListener::from_std(listener)
+                    .with_context(|| format!("接管 HTTP {addr} 失败"))?;
+                tasks.push(tokio::spawn(async move {
+                    if let Err(error) = axum::serve(listener, app).await {
+                        tracing::error!(%addr, %error, "HTTP 服务退出");
+                    }
+                }));
+            }
         }
     }
 
@@ -461,7 +448,8 @@ async fn download_file(
 
 fn build_setup_html(state: &ApiState) -> String {
     let cert_hint = if state.https_enabled {
-        r#"<p class="ok">HTTPS 已启用。先安装证书，再用手机打开 HTTPS 地址。</p>"#
+        r#"<p class="ok">HTTPS 已启用，管理端与手机端共用同一个端口（本页就是 <code>/setup</code>）。先装证书，再打开下面的地址。</p>
+<p class="warn">自签证书在安装前会提示“不安全”：先选“高级 → 继续访问”，进到本页装好 CA，之后就不再提示。</p>"#
     } else {
         r#"<p class="warn">HTTPS 未启用：手机只能使用拍照识别/手工输入。检查 config.toml 的 [tls] 配置（auto_generate / 证书路径）或删除 certs/ 目录后重启服务。</p>"#
     };
@@ -691,34 +679,28 @@ fn log_firewall_outcome(outcome: firewall::FirewallOutcome) {
 }
 
 fn print_banner(
-    config: &Config,
     https_enabled: bool,
+    web_port: u16,
     home: &embed::RuntimeHome,
     bootstrapped: bool,
     tls: &certgen::TlsOutcome,
-    http_listeners: &[(SocketAddr, std::net::TcpListener)],
-    https_listeners: &[(SocketAddr, std::net::TcpListener)],
+    listeners: &[(SocketAddr, std::net::TcpListener)],
 ) {
-    // 管理端与手机端用同一个主地址（public_host 或 address_family 选出的那一族）；
-    // 另一族（通常是 IPv4/IPv6 中的另一个）也打印出来，方便按网络情况挑一个能通的。
+    // 管理端与手机端共用同一个协议+端口，只用路径区分；主地址按 public_host / address_family 选，
+    // 另一族（IPv4 与 IPv6 中的另一个）也打印出来，方便按网络情况挑一个能通的。
     let scheme = if https_enabled { "https" } else { "http" };
-    let web_port = if https_enabled {
-        config.server.https_port
-    } else {
-        config.server.http_port
-    };
     let secondary = tls.secondary_host.as_deref();
     let admin_urls = (
-        format!("http://{}:{}/", tls.host, config.server.http_port),
-        secondary.map(|host| format!("http://{host}:{}/", config.server.http_port)),
+        format!("{scheme}://{}:{web_port}/", tls.host),
+        secondary.map(|host| format!("{scheme}://{host}:{web_port}/")),
     );
     let mobile_urls = (
         format!("{scheme}://{}:{web_port}/m/", tls.host),
         secondary.map(|host| format!("{scheme}://{host}:{web_port}/m/")),
     );
     let setup_urls = (
-        format!("http://{}:{}/setup", tls.host, config.server.http_port),
-        secondary.map(|host| format!("http://{host}:{}/setup", config.server.http_port)),
+        format!("{scheme}://{}:{web_port}/setup", tls.host),
+        secondary.map(|host| format!("{scheme}://{host}:{web_port}/setup")),
     );
 
     println!();
@@ -730,17 +712,12 @@ fn print_banner(
     print_extra_url(mobile_urls.1.as_deref());
     println!("  手机设置: {}", setup_urls.0);
     print_extra_url(setup_urls.1.as_deref());
-    let listening = |listeners: &[(SocketAddr, std::net::TcpListener)]| {
-        listeners
-            .iter()
-            .map(|(addr, _)| addr.to_string())
-            .collect::<Vec<_>>()
-            .join("  ")
-    };
-    println!("  监听:     HTTP {}", listening(http_listeners));
-    if https_enabled {
-        println!("            HTTPS {}", listening(https_listeners));
-    }
+    let listening = listeners
+        .iter()
+        .map(|(addr, _)| addr.to_string())
+        .collect::<Vec<_>>()
+        .join("  ");
+    println!("  监听:     {scheme} {listening}（同一端口，按路径区分两套页面）");
     // 只在真的有控制台时提示：方便用户/支持人员确认"编码到底切没切、颜色会不会被当文字打印"。
     let console_state = console::state();
     if console_state.code_page != 0 {

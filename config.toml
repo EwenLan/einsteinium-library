@@ -3,6 +3,8 @@
 bind = "0.0.0.0"
 # 额外的 IPv6 监听地址：默认同时监听 IPv6。留空 = 只监听上面的 bind。
 bind_ipv6 = "::"
+# 单端口：管理端 `/`、手机端 `/m/`、证书页 `/setup` 与 `/api/v1` 共用同一个端口，只按路径区分。
+# enable_https = true 时监听 https_port（默认，手机实时扫码需要 HTTPS）；关掉则监听 http_port。
 http_port = 8787
 https_port = 8443
 enable_https = true
@@ -17,8 +19,8 @@ key_path = "certs/elib-key.pem"
 ca_path = "certs/elib-ca.crt"
 ca_key_path = "certs/elib-ca.key"
 ca_mobileconfig_path = "certs/elib-ca.mobileconfig"
-# 当前同时提供 HTTP 管理端，默认不强制 Secure cookie；只走 HTTPS 时建议改为 true
-cookie_secure = false
+# 单端口 HTTPS 下 Cookie 一律带 Secure；只有把 enable_https 关掉才需要改成 false
+cookie_secure = true
 # 仅 Windows：启动时自动写入入站防火墙规则，放行 HTTP/HTTPS 端口。
 # 写规则需要管理员：程序只会为"写规则"这一小步弹 UAC 提权（服务本身仍以普通用户运行），
 # 提权成功后再启动就不会再问。设为 false 则只打印警告 + 可手工执行的命令。

@@ -22,11 +22,14 @@ pub struct ServerConfig {
     /// `bind` 本身就是 IPv6 时忽略此项。
     #[serde(default = "default_bind_ipv6")]
     pub bind_ipv6: String,
+    /// 单端口模型：`enable_https = true` 时监听 `https_port`，否则监听 `http_port`。
+    /// 两个端口都参与校验，但只有实际启用的那个会被监听与放行。
     pub http_port: u16,
     pub https_port: u16,
     #[serde(default = "default_true")]
     pub enable_https: bool,
-    #[serde(default)]
+    /// 现在默认就是单端口 HTTPS，Cookie 一律加 `Secure`；只有把 `enable_https` 关掉才需要设成 false。
+    #[serde(default = "default_true")]
     pub cookie_secure: bool,
     /// 手机访问用的地址（IP 或主机名）。空 = 启动时自动探测本机地址。
     /// 它同时决定证书 SAN、二维码 / `/setup` 页里给出的 URL。

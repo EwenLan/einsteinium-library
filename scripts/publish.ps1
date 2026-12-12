@@ -278,8 +278,12 @@ Einsteinium Library $Version ($architecture)
        apps\admin-web\dist\ 与 apps\mobile-web\dist\（内置前端）
        data\elib.db（SQLite，自动创建并迁移）
   3. 浏览器打开终端里打印的管理端地址（终端会同时给 IPv4 与 IPv6 两行）：
-       http://[<本机IPv6>]:8787/   或   http://<本机IPv4>:8787/
-     手机端同理（https）。默认二维码按 IPv6 显示；想改成 IPv4 就把 config.toml 里的
+       https://[<本机IPv6>]:8443/   或   https://<本机IPv4>:8443/
+     管理端、手机端、证书安装页共用同一个端口，只按路径区分：
+       /       管理端
+       /m/     手机端扫码页
+       /setup  手机安装 CA 证书
+     默认二维码按 IPv6 显示；想改成 IPv4 就把 config.toml 里的
      [server].address_family 改成 "ipv4"（两种地址都能访问，证书 SAN 同时包含两族）。
 
 二、首次登录（自动创建，务必立即改密码）
@@ -290,7 +294,8 @@ Einsteinium Library $Version ($architecture)
 
 三、手机扫码端（需要 HTTPS）
   1. 手机与电脑连同一个 Wi-Fi。
-  2. 手机浏览器打开 http://<局域网IP>:8787/setup
+  2. 手机浏览器打开 https://<局域网IP>:8443/setup
+     （自签证书会提示不安全，先选择"继续访问"，装好 CA 后就不再提示）
      - iOS：下载“iOS 安装描述文件”，安装后到 设置 → 通用 → 关于本机 → 证书信任设置 中启用完全信任。
      - Android：下载 CA 证书，在 设置 → 安全 → 加密与凭据 → 安装 CA 证书 中导入。
   3. 再打开 https://<局域网IP>:8443/m/ ，即可实时扫码。
@@ -357,14 +362,13 @@ if ($SkipSmokeTest) {
     $smokeExe = Join-Path $smokeDir 'einsteinium-library.exe'
     Copy-Item -LiteralPath $packageExe -Destination $smokeExe -Force
 
-    $httpPort = Get-FreeTcpPort
-    $httpsPort = Get-FreeTcpPort
-    while ($httpsPort -eq $httpPort) {
-        $httpsPort = Get-FreeTcpPort
-    }
+    # 单端口模型：HTTPS 启用时只监听 https_port，管理端 `/` 与手机端 `/m/` 共用这个端口。
+    $webPort = Get-FreeTcpPort
+    $sparePort = Get-FreeTcpPort
+    while ($sparePort -eq $webPort) { $sparePort = Get-FreeTcpPort }
     $smokeConfig = (Get-Content -LiteralPath (Join-Path $root 'config.toml') -Raw)
-    $smokeConfig = $smokeConfig -replace '(?m)^http_port\s*=.*$', "http_port = $httpPort"
-    $smokeConfig = $smokeConfig -replace '(?m)^https_port\s*=.*$', "https_port = $httpsPort"
+    $smokeConfig = $smokeConfig -replace '(?m)^https_port\s*=.*$', "https_port = $webPort"
+    $smokeConfig = $smokeConfig -replace '(?m)^http_port\s*=.*$', "http_port = $sparePort"
     # 自检用的是临时随机端口：不要往本机防火墙里写规则，关掉这项避免留下垃圾规则。
     $smokeConfig = $smokeConfig -replace '(?m)^manage_firewall\s*=.*$', 'manage_firewall = false'
     [System.IO.File]::WriteAllText(
@@ -388,7 +392,7 @@ if ($SkipSmokeTest) {
             Start-Sleep -Milliseconds 500
             if ($process.HasExited) { break }
             try {
-                $health = Invoke-WebRequest "http://127.0.0.1:$httpPort/api/v1/health" -TimeoutSec 2
+                $health = Invoke-WebRequest "https://127.0.0.1:$webPort/api/v1/health" -SkipCertificateCheck -TimeoutSec 2
                 if ($health.StatusCode -eq 200) {
                     $ready = $true
                     break
@@ -399,14 +403,14 @@ if ($SkipSmokeTest) {
         }
         if (-not $ready) {
             $tail = (Get-Content -LiteralPath $stdoutLog -ErrorAction SilentlyContinue | Select-Object -Last 20) -join "`n"
-            throw "服务在 45 秒内没有就绪（端口 $httpPort）。输出：`n$tail"
+            throw "服务在 45 秒内没有就绪（端口 $webPort）。输出：`n$tail"
         }
-        Write-Ok "服务已启动: http://127.0.0.1:$httpPort/"
+        Write-Ok "服务已启动: https://127.0.0.1:$webPort/（管理端 / 与手机端 /m/ 同端口）"
 
         $loginBody = @{ username = 'admin'; password = 'Changeme_123' } | ConvertTo-Json -Compress
         $login = Invoke-RestMethod -Method Post `
-            -Uri "http://127.0.0.1:$httpPort/api/v1/auth/login" `
-            -ContentType 'application/json' -Body $loginBody -TimeoutSec 10
+            -Uri "https://127.0.0.1:$webPort/api/v1/auth/login" `
+            -ContentType 'application/json' -Body $loginBody -SkipCertificateCheck -TimeoutSec 10
         if ($login.user.username -ne 'admin') {
             throw "首次登录返回了非预期用户: $($login.user.username)"
         }
@@ -431,18 +435,18 @@ if ($SkipSmokeTest) {
         }
         Write-Ok "运行期资源已就绪（$($expected.Count) 项，含自动生成的证书）"
 
-        if (-not (Select-String -LiteralPath (Join-Path $smokeDir 'config.toml') -Pattern "http_port = $httpPort" -Quiet)) {
+        if (-not (Select-String -LiteralPath (Join-Path $smokeDir 'config.toml') -Pattern "https_port = $webPort" -Quiet)) {
             throw '已存在的 config.toml 被内置配置覆盖了'
         }
         Write-Ok '已存在的 config.toml 未被覆盖'
 
-        $httpsUrl = "https://127.0.0.1:$httpsPort/api/v1/health"
-        try {
-            $httpsHealth = Invoke-WebRequest $httpsUrl -SkipCertificateCheck -TimeoutSec 5
-            Write-Ok "HTTPS 可用: $($httpsHealth.StatusCode)（运行期生成的 P-256 证书）"
-        } catch {
-            Write-Note "HTTPS 检查跳过：$($_.Exception.Message)"
+        foreach ($path in @('/api/v1/health', '/', '/m/', '/setup')) {
+            $response = Invoke-WebRequest "https://127.0.0.1:$webPort$path" -SkipCertificateCheck -TimeoutSec 5
+            if ($response.StatusCode -ne 200) {
+                throw "路径 $path 返回 $($response.StatusCode)"
+            }
         }
+        Write-Ok "单端口 HTTPS 可用：/、/m/、/setup、/api 全在同一端口（运行期生成的 P-256 证书）"
     } catch {
         $smokeFailure = $_.Exception.Message
     } finally {
@@ -472,5 +476,5 @@ Write-Host "  压缩包:     $zipPath"
 Write-Host "  SHA256:     $zipHash"
 Write-Host ''
 Write-Host '  首次运行会自动创建管理员：admin / Changeme_123（请立即修改）'
-Write-Host '  手机端：http://<局域网IP>:8787/setup 安装证书 → https://<局域网IP>:8443/m/'
+Write-Host '  单端口：https://<局域网IP>:8443/ 管理端，/m/ 手机端，/setup 装证书'
 Write-Host ''

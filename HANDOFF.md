@@ -722,6 +722,30 @@ pnpm start
 - **待用户确认**：如果双击窗口里中文是**方块（□□□）**而不是乱码 → 控制台字体缺 CJK 字形（换字体即可）；
   如果仍是乱码 → 请把横幅里 `控制台:` 那行内容与窗口里 `chcp` 的输出发我，再定位。
 
+### 2026-12-10 · 单端口：管理端与手机端同源，只按路径区分
+
+- **需求**：管理端和手机端用同一个 IP、同一个端口监听，通过路径区分两套页面（此前是 8787 HTTP + 8443 HTTPS 两个端口）。
+- **决策**：单端口 HTTPS（用户选择）。理由：同一端口只能用一种协议，而手机实时扫码需要安全上下文（`getUserMedia`），
+  所以必须选 HTTPS；同源后 Cookie / CSRF / 摄像头上下文天然一致。见 ADR-053。
+- **实现**：
+  - `firewall::web_port(config, https_enabled)` 作为**唯一**端口来源（监听、URL、二维码 `lan_url`、防火墙放行端口全用它），
+    按"实际是否启用 HTTPS"（证书可用）判断，而不是配置里的 `enable_https`——证书缺失退回 HTTP 时不会放行错端口。
+  - `serve()`：只按那一个端口在各监听地址上绑定；HTTPS 用 `axum_server::from_tcp_rustls`，HTTP 退化时用 `axum::serve`。
+  - 路由不变：`/` 管理端、`/m/` 手机端、`/setup`(+`/setup/ca.crt`/`/setup/ca.mobileconfig`) 证书页、`/api/v1/**`。
+  - 横幅重写为单端口三行（管理端 `/`、手机端 `/m/`、手机设置 `/setup`）+ `监听: https 0.0.0.0:8443  [::]:8443（同一端口，按路径区分两套页面）`。
+  - `cookie_secure` 默认改为 `true`；`/setup` 页提示"自签证书先点继续访问"。
+  - 防火墙只放行一个端口（`set` 覆盖，不累积）；`firewall::ensure` 移到 TLS 准备之后，以便拿到真实端口。
+  - 前端 dev 代理改为 `ELIB_DEV_API`（默认 `https://127.0.0.1:8443`，`secure:false`），否则单端口后 dev 会连不上。
+- **验证**：
+  - 临时目录实跑：只监听一个端口；`https://ip:PORT/` `/m/` `/setup` `/api/v1/health` 全 200；旧的 8787 拒绝连接；
+    自带 `Origin: https://ip:PORT` 的写请求 204（同源校验通过）；`lan_url = https://[v6]:PORT/m/`。
+  - `pnpm package` 自检改为单端口：启动后依次校验 `/api/v1/health`、`/`、`/m/`、`/setup` 四条路径均 200，通过。
+  - 安装版实测：`监听: https 0.0.0.0:8443  [::]:8443`，8787 已关闭，管理端/手机端/证书页 200，登录 200 + 写请求 204。
+  - `cargo test --workspace` 62 passed，`fmt`/`clippy -D warnings` 干净；`pnpm build:web` 通过（需把 TEMP 指到 `.tmp/build`，
+    否则会撞已知的 esbuild 临时文件权限问题）。
+- **注意**：桌面浏览器首次打开 `https://<IP>:8443/` 会遇到自签证书警告，可先用 `/setup` 装一次 CA 消除；手机装完 CA 后全程无警告。
+- **文档**：README、DESIGN 12.1/12.2/12.3、ADR-053、TASKS M10-12、AGENTS §7 默认端口、`启动说明.txt`。
+
 <!-- 下一次会话请复制以下模板追加：
 
 ### YYYY-MM-DD · 会话主题

@@ -44,7 +44,7 @@
 ```mermaid
 flowchart LR
   subgraph Mac["管理员 Mac（单机）"]
-    A["管理端 SPA<br/>http://127.0.0.1:8787/"]
+    A["管理端 SPA<br/>https://127.0.0.1:8443/"]
     B["elib-server<br/>Rust / axum"]
     D[("SQLite<br/>WAL")]
     L["本地备份目录"]
@@ -52,7 +52,7 @@ flowchart LR
     B --> D
     B -->|"VACUUM INTO 每日 03:00"| L
   end
-  P["手机浏览器<br/>https://192.168.x.x:8443/m"] -->|"/api/v1 (cookie)"| B
+  P["手机浏览器<br/>https://192.168.x.x:8443/m/"] -->|"/api/v1 (cookie)"| B
   B -->|"ISBN 查询 / HTTPS"| E["Google Books<br/>Open Library"]
 ```
 
@@ -1171,11 +1171,14 @@ features/scanner/
 
 ### 12.1 为什么必须 HTTPS
 
-浏览器只在**安全上下文**（HTTPS 或 `http://localhost`）暴露 `navigator.mediaDevices.getUserMedia`。手机通过 `http://192.168.x.x:8787` 访问时：
+浏览器只在**安全上下文**（HTTPS 或 `http://localhost`）暴露 `navigator.mediaDevices.getUserMedia`。若手机通过明文 `http://192.168.x.x` 访问：
 
 - 实时取景不可用；
 - `<input type="file" accept="image/*" capture="environment">` 仍可调起系统相机拍照（不受安全上下文限制），拍照后在前端解码。
 
+当前版本默认走**单端口 HTTPS**（`enable_https = true` → 8443）：管理端与手机端同源，手机打开
+`https://<IP>:8443/m/` 即处于安全上下文，实时扫码可用；只有把 `enable_https` 关掉（退回 `http_port`）时，
+才需要靠下面的拍照兜底。
 因此 v1 同时提供两条路径：
 
 1. **主路径**：HTTPS + 自签证书 + 实时扫码；
@@ -1210,11 +1213,21 @@ features/scanner/
 - **Android**：设置 → 安全 → 加密与凭据 → 安装 CA 证书；Chrome 需信任用户 CA。
 - 不信任证书时：浏览器会警告；即使选择继续，实时摄像头也可能不可用 → 使用拍照模式。
 
-服务器同时监听：
+服务器只监听**一个端口**（单端口模型），管理端 / 手机端 / 证书页 / API 全部按路径区分：
 
-- `8443` HTTPS（主；手机实时扫码必须走这里）；
-- `8787` HTTP（局域网应急、拍照兜底与诊断；可在配置中关闭）。明文传输 Cookie，**仅建议在可信局域网开启**；关闭后手机只能通过 HTTPS 访问。
-- **IPv4 + IPv6 双栈**：默认 `bind = "0.0.0.0"` 与 `bind_ipv6 = "::"`，HTTP/HTTPS 各起两个监听（同端口）。
+| 路径 | 内容 |
+| --- | --- |
+| `/` | 管理端 SPA（`web.admin_dir`） |
+| `/m/` | 手机端 SPA（`web.mobile_dir`） |
+| `/setup`、`/setup/ca.crt`、`/setup/ca.mobileconfig` | 手机安装 CA 的说明页与下载 |
+| `/api/v1/**` | 接口 |
+
+协议与端口由"实际是否启用 HTTPS"决定：证书可用时监听 `https_port`（8443，手机实时扫码必须走 HTTPS），
+否则退回 `http_port`（8787，手机端自动降级为拍照识别）。同源同端口让 Cookie / CSRF / 摄像头安全上下文
+天然一致，不再有"管理端在 8787、手机端在 8443"的跨端口问题；`firewall::web_port()` 是这条规则的唯一实现，
+监听、URL、二维码、防火墙放行端口都用它。
+
+- **IPv4 + IPv6 双栈**：默认 `bind = "0.0.0.0"` 与 `bind_ipv6 = "::"`，同一个端口每族各起一个监听。
   某族监听失败（例如系统禁用 IPv6）只告警并继续在另一族上服务；`bind_ipv6 = ""` 可关闭 IPv6。
   只绑回环 IPv4（`bind = "127.0.0.1"`）时，默认的 `::` 会自动收窄为 `::1`，不会把 IPv6 暴露到局域网。
 
@@ -1225,15 +1238,15 @@ features/scanner/
 证书 SAN 始终同时包含 `localhost`、`127.0.0.1`、`::1` 与**两族各一个本机地址**，所以 IPv4/IPv6 的
 HTTPS 都能通过校验。
 
-启动时打印两族地址（主地址在前，另一族缩进一行），并额外打印监听列表：
+启动时打印两族地址（主地址在前，另一族缩进一行），并打印监听地址：
 
 ```
-管理端  http://[240e:358:d63f:b00::1]:8787/
-        http://192.168.1.23:8787/
+管理端  https://[240e:358:d63f:b00::1]:8443/
+        https://192.168.1.23:8443/
 手机端  https://[240e:358:d63f:b00::1]:8443/m/
         https://192.168.1.23:8443/m/
-监听    HTTP 0.0.0.0:8787  [::]:8787
-        HTTPS 0.0.0.0:8443  [::]:8443
+手机设置 https://[240e:358:d63f:b00::1]:8443/setup
+监听    https 0.0.0.0:8443  [::]:8443（同一端口，按路径区分两套页面）
 ```
 
 二维码 / `/api/v1/health` 的 `lan_url` 用主地址，即 `address_family` 指定的那一族（默认 IPv6）。

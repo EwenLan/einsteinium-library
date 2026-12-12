@@ -64,10 +64,12 @@ pwsh -File scripts/publish.ps1 -Version 0.2.0    # 可选：指定包名版本
 - `[server].address_family`（默认 `ipv6`）：`public_host` 为空时，二维码 / 主地址用哪一族（`ipv4` 或 `ipv6`）。
   两种地址都能访问（证书 SAN 同时包含 IPv4 与 IPv6），这个选项只决定"默认给哪个"；
 - `[tls].auto_generate`（默认 `true`）/ `regenerate_on_ip_change`（默认 `true`）：见 [DESIGN.md](DESIGN.md) 12.2；
+- **单端口**：管理端 `/`、手机端 `/m/`、证书安装页 `/setup` 与 `/api/v1` 共用同一个端口，只按路径区分。
+  `enable_https = true`（默认）时监听 `https_port`（8443）；关掉则监听 `http_port`（手机实时扫码会降级为拍照）；
 - `[server].manage_firewall`（默认 `true`，**仅 Windows**）/ `firewall_profile`（默认 `any`）/
-  `firewall_prompt_uac`（默认 `true`）：启动时自动写入入站规则放行 HTTP/HTTPS 端口；
+  `firewall_prompt_uac`（默认 `true`）：启动时自动写入入站规则，只放行那**一个**端口；
   写规则需要管理员，程序只为这一步弹 UAC（服务本身仍以普通用户运行，见 DESIGN 12.5）；
-- `[server].cookie_secure` 默认 `false`（当前版本同时提供 HTTP 管理端）；只走 HTTPS 时建议 `true`；
+- `[server].cookie_secure` 默认 `true`（单端口 HTTPS）；只有把 `enable_https` 关掉才需要改成 `false`；
 - 数据库：`data/elib.db`；证书：`certs/elib-ca.crt`、`certs/elib-cert.pem`、`certs/elib-key.pem`。
 
 Windows 首次启动会弹一次 UAC 询问，同意后规则（名 `Einsteinium Library`）写入，之后启动不再询问。
@@ -81,12 +83,17 @@ Windows 双击启动时，程序会把控制台的输出代码页切到 UTF-8（
 启动后，终端会同时打印 IPv4 与 IPv6 两套地址（主地址在前，另一族另起一行）：
 
 ```
-  管理端:   http://[240e:358:d63f:b00::1]:8787/
-            http://192.168.1.7:8787/
+  管理端:   https://[240e:358:d63f:b00::1]:8443/
+            https://192.168.1.7:8443/
   手机端:   https://[240e:358:d63f:b00::1]:8443/m/
             https://192.168.1.7:8443/m/
-  监听:     HTTP 0.0.0.0:8787  [::]:8787
+  手机设置: https://[240e:358:d63f:b00::1]:8443/setup
+            https://192.168.1.7:8443/setup
+  监听:     https 0.0.0.0:8443  [::]:8443（同一端口，按路径区分两套页面）
 ```
+
+管理端与手机端同源同端口，Cookie / CSRF / 摄像头安全上下文天然一致：桌面打开 `/` 是管理端，
+手机打开 `/m/` 是扫码端，`/setup` 用来装 CA 证书（自签证书首次会提示"不安全"，点继续即可）。
 
 二维码默认用 `address_family` 指定的那一族（默认 IPv6）。手机和电脑在同一 Wi-Fi/网段时，
 IPv4 与 IPv6 地址都可以直接打开；如果所在网络没有 IPv6，就用终端里的 IPv4 那行。

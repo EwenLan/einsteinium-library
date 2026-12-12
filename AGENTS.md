@@ -109,7 +109,7 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 | 编译 MCP | `cargo build -p elib-mcp` |
 | 运行 MCP | `target/debug/elib-mcp --config config.toml` |
 
-默认端口：后端 `8787`（HTTP）、`8443`（HTTPS）；管理端 dev `5173`；手机端 dev `5174`。开发时 Vite 代理 `/api` 到 `8787`。
+默认端口：后端只监听**一个**端口——HTTPS 时 `8443`（管理端 `/`、手机端 `/m/`、证书页 `/setup`、API 同源），关闭 HTTPS 时 `8787`；管理端 dev `5173`；手机端 dev `5174`。开发时 Vite 代理 `/api` 到 `8787`。
 
 ## 8. 分层与依赖规则
 

@@ -102,18 +102,19 @@ fn record_state(data_dir: &str, ports: &str, profile: &str) {
     }
 }
 
-/// 需要放行的端口：HTTP 端口，HTTPS 开启时再加 HTTPS 端口。
-pub fn allowed_ports(config: &Config) -> Vec<u16> {
-    let mut ports = vec![config.server.http_port];
-    if config.server.enable_https {
-        ports.push(config.server.https_port);
+/// 单端口的实际端口号：HTTPS 生效时是 `https_port`，否则 `http_port`。
+///
+/// 注意用**实际是否启用 HTTPS**（证书可用）判断，而不是配置里的 `enable_https`：
+/// 证书缺失时服务会退回 HTTP，这时放行 https_port 是错的。
+pub fn web_port(config: &Config, https_enabled: bool) -> u16 {
+    if https_enabled {
+        config.server.https_port
+    } else {
+        config.server.http_port
     }
-    ports.sort_unstable();
-    ports.dedup();
-    ports
 }
 
-/// `8787,8443` 形式。
+/// `8443` 形式。
 pub fn ports_argument(ports: &[u16]) -> String {
     ports
         .iter()
@@ -250,9 +251,9 @@ pub fn apply(_ports: &str, _profile: &str, _nonce: &str) -> anyhow::Result<()> {
 
 /// 确保入站规则存在；非 Windows 平台返回 [`FirewallOutcome::Unsupported`]，不执行任何命令。
 #[cfg(not(windows))]
-pub fn ensure(config: &Config) -> FirewallOutcome {
+pub fn ensure(config: &Config, https_enabled: bool) -> FirewallOutcome {
     // 这里仍然算一次"如果执行会用的参数"，方便非 Windows 上排障与单测覆盖纯逻辑。
-    let ports = ports_argument(&allowed_ports(config));
+    let ports = ports_argument(&[web_port(config, https_enabled)]);
     let profile = normalize_profile(&config.server.firewall_profile);
     tracing::debug!(
         rule = RULE_NAME,
@@ -265,12 +266,12 @@ pub fn ensure(config: &Config) -> FirewallOutcome {
 
 /// 确保入站规则存在（Windows）。
 #[cfg(windows)]
-pub fn ensure(config: &Config) -> FirewallOutcome {
+pub fn ensure(config: &Config, https_enabled: bool) -> FirewallOutcome {
     if !config.server.manage_firewall {
         return FirewallOutcome::Disabled;
     }
 
-    let ports = ports_argument(&allowed_ports(config));
+    let ports = ports_argument(&[web_port(config, https_enabled)]);
     let profile = normalize_profile(&config.server.firewall_profile);
     // 一次 `show rule ... verbose` 同时拿到"是否存在"和"当前内容"，后面判断覆盖与校验都用它。
     let observed = observe_rule();
@@ -579,15 +580,10 @@ mobile_dir = "apps/mobile-web/dist"
 
     #[test]
     fn ports_follow_configuration() {
-        let both = allowed_ports(&config_with(8787, 8443, true));
-        assert_eq!(ports_argument(&both), "8443,8787");
-
-        let http_only = allowed_ports(&config_with(8787, 8443, false));
-        assert_eq!(ports_argument(&http_only), "8787");
-
-        // 端口相同时去重。
-        let duplicate = allowed_ports(&config_with(9000, 9000, true));
-        assert_eq!(ports_argument(&duplicate), "9000");
+        // 单端口模型：HTTPS 生效时只需要放行 https_port，否则放行 http_port。
+        let config = config_with(8787, 8443, true);
+        assert_eq!(ports_argument(&[web_port(&config, true)]), "8443");
+        assert_eq!(ports_argument(&[web_port(&config, false)]), "8787");
     }
 
     #[test]
