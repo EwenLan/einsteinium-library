@@ -623,6 +623,14 @@ fn log_firewall_outcome(outcome: firewall::FirewallOutcome) {
                 "已请求 UAC 授权写防火墙规则；请在弹窗中确认，结果会随后写入日志"
             );
         }
+        firewall::FirewallOutcome::AlreadyApplied { ports, profile } => {
+            tracing::debug!(
+                rule = firewall::RULE_NAME,
+                %ports,
+                %profile,
+                "防火墙规则已是最新（端口/profile 未变），本次不做改动"
+            );
+        }
     }
 }
 

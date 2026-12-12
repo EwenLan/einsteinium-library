@@ -617,11 +617,20 @@ pnpm start
   - `firewall_prompt_uac = false`：非管理员启动只打 WARN（`netsh 退出码 1：请求的操作需要提升`）+ 命令提示，
     服务健康检查 200；未弹窗。
   - 隐藏子命令未提权直接执行：`Error: netsh 退出码 1：请求的操作需要提升(作为管理员运行)`，退出码 1，不改规则。
-  - 纯逻辑单测：`--ports` 解析（含 0/非法/超 8 个）、`add`/`set` 参数都带 nonce、描述里含 nonce、nonce 8 位十六进制且唯一；
-    `cargo test`（server 26）与 `fmt`/`clippy -D warnings` 通过。
+  - 纯逻辑单测：`--ports` 解析（含 0/非法/超 8 个）、`add`/`set` 参数都带 nonce、描述里含 nonce、nonce 8 位十六进制且唯一、
+    状态文件匹配/读写；`cargo test`（server 28）与 `fmt`/`clippy -D warnings` 通过。
   - 已存在的规则（用户此前以管理员运行创建）实测字段正确：`In / Allow / TCP / 8443,8787 / Domain,Private,Public`。
-- **未完成 / 阻塞**：**UAC 弹窗这条链路尚未实机点过**（本会话的 shell 不是管理员，触发会弹系统对话框需要人点）。
-  需要一次"非管理员双击 → 在 UAC 里点『是』 → 看日志是否出现 `已通过 UAC 提权写入`"的验收。
+- **UAC 实机验收（用户点击确认，两轮）**：
+  - 第一轮暴露两个 bug：① 校验用 `netsh show rule` **没加 `verbose`**，而规则描述只在 verbose 输出里 → 提权明明成功却报
+    "规则未在 8 秒内更新"（假阴性）；② 每次启动都会为新 nonce 调 `set`，而 `set` 需要管理员 → **每次启动都弹 UAC**。
+  - 修复：① `show rule name=… verbose`；② 新增 `<data.dir>/firewall-applied.txt` 记录上次成功应用的 `ports`/`profile`，
+    规则仍在且配置未变时**直接跳过**（由未提权的父进程写入）。
+  - 第二轮（修复后）实测：非管理员启动 → UAC 弹窗 → 用户点「是」→ 日志
+    `INFO elib_server::firewall: 已通过 UAC 提权写入 Windows 入站防火墙规则`，状态文件写入 `ports=8443,8787 / profile=any`，
+    规则描述出现新 nonce（`cfc7d28a`）；随后**第二次启动**只打 `DEBUG 防火墙规则已是最新（端口/profile 未变），本次不做改动`，
+    **未再弹 UAC**，健康检查 200。
+  - 结论：本次功能已按预期工作；只有端口/profile 变化或规则被删时才会再次请求提权。
+- **未完成 / 阻塞**：无（真机手机连接受防火墙之外的因素影响，未在本次验证）。
 - **新增决策**：ADR-051（ADR-050 的"不弹 UAC"被部分取代）。
 
 <!-- 下一次会话请复制以下模板追加：

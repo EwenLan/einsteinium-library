@@ -265,7 +265,7 @@
 | M10-07 | 发布清单与版本号策略 | 备份→迁移→冒烟→回滚步骤明确；CHANGELOG | M10-02 | S | TODO |
 | M10-08 | 备份恢复演练签字 | 真恢复一次；记录耗时与数据校验结果 | M9-05 | S | TODO |
 | M10-09 | 单文件发行包 + 运行期证书（`scripts/publish.ps1`） | 一条命令产出 exe + zip；**双击（无参数）即启动 serve**；空目录释放 config/前端并建库；首次启动自动生成 P-256 CA + 服务器证书 + iOS 描述文件；改 `public_host`/换 IP 重启后自动用原 CA 重签；`auto_generate=false` 时完全交给外部证书；首次启动自动建 `admin`；自检用初始口令真实登录、HTTPS 可用；升级不覆盖已有配置/数据 | M2, M5-08 | M | DONE |
-| M10-10 | Windows 入站防火墙规则（含 UAC 提权） | `manage_firewall=true` 时启动确保规则允许 HTTP/HTTPS 端口；已存在用 `set` 刷新；非管理员时**只提权写规则这一步**（隐藏子命令 `firewall-apply` + `ShellExecuteW runas`），并用 nonce 校验子进程真的写成功；用户取消或失败则 WARN + 可复制命令、不阻断启动；已提权时不弹窗；Linux/macOS 不编译该能力；自检不污染本机规则 | M10-09 | M | DONE |
+| M10-10 | Windows 入站防火墙规则（含 UAC 提权） | `manage_firewall=true` 时启动确保规则允许 HTTP/HTTPS 端口；已存在用 `set` 刷新；非管理员时**只提权写规则这一步**（隐藏子命令 `firewall-apply` + `ShellExecuteW runas`，后台线程执行，不阻塞启动），用 nonce（`show rule ... verbose`）校验真的写成功；状态文件命中时跳过、不重复弹窗；取消或失败只 WARN + 可复制命令；已提权时不弹窗；Linux/macOS 不编译该能力；自检不污染本机规则 | M10-09 | M | DONE |
 
 **M10 出口**：管理员可在 30 分钟内完成安装、建账号、导入、打印标签、借还、备份。
 

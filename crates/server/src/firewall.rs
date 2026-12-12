@@ -52,6 +52,54 @@ pub enum FirewallOutcome {
     /// 已弹出 UAC 请求，结果由后台线程写日志（不阻塞服务启动）。
     #[cfg_attr(not(windows), allow(dead_code))]
     RequestedElevation { ports: String, profile: String },
+    /// 上次已成功应用同样的端口/profile，且规则仍在——本次不做任何改动（不会弹 UAC）。
+    AlreadyApplied { ports: String, profile: String },
+}
+
+/// 记录"上次成功应用"的状态文件名（放在 `[data].dir` 下）。
+///
+/// 改规则需要管理员，所以"每次都调 `set`"会导致每次启动都弹 UAC。这里在成功应用后记一笔，
+/// 下次启动时若端口/profile 没变、规则也还在，就直接跳过，不再提权。由**未提权的父进程**写入，
+/// 提权子进程不写任何文件。
+const STATE_FILE: &str = "firewall-applied.txt";
+
+/// 解析状态文件内容，判断是否与期望一致。
+pub fn applied_matches(recorded: Option<&str>, ports: &str, profile: &str) -> bool {
+    let Some(recorded) = recorded else {
+        return false;
+    };
+    let mut recorded_ports = None;
+    let mut recorded_profile = None;
+    for line in recorded.lines() {
+        let line = line.trim();
+        if let Some(value) = line.strip_prefix("ports=") {
+            recorded_ports = Some(value.trim());
+        } else if let Some(value) = line.strip_prefix("profile=") {
+            recorded_profile = Some(value.trim());
+        }
+    }
+    recorded_ports == Some(ports) && recorded_profile == Some(profile)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn state_path(data_dir: &str) -> std::path::PathBuf {
+    std::path::Path::new(data_dir).join(STATE_FILE)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn read_state(data_dir: &str) -> Option<String> {
+    std::fs::read_to_string(state_path(data_dir)).ok()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn record_state(data_dir: &str, ports: &str, profile: &str) {
+    let path = state_path(data_dir);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Err(error) = std::fs::write(&path, format!("ports={ports}\nprofile={profile}\n")) {
+        tracing::debug!(%error, path = %path.display(), "记录防火墙规则状态失败（只会导致下次再检查一次）");
+    }
 }
 
 /// 需要放行的端口：HTTP 端口，HTTPS 开启时再加 HTTPS 端口。
@@ -224,12 +272,20 @@ pub fn ensure(config: &Config) -> FirewallOutcome {
 
     let ports = ports_argument(&allowed_ports(config));
     let profile = normalize_profile(&config.server.firewall_profile);
-    let nonce = new_nonce();
     let exists = rule_exists();
+
+    // 0) 上次已经成功应用过同样的配置、且规则还在 → 什么都不做（不会弹 UAC）。
+    //    改规则需要管理员，若每次启动都调 `set` 就会每次弹窗，这里靠状态文件避免。
+    if exists && applied_matches(read_state(&config.data.dir).as_deref(), &ports, &profile) {
+        return FirewallOutcome::AlreadyApplied { ports, profile };
+    }
+
+    let nonce = new_nonce();
 
     // 1) 就地尝试：如果本进程已经是管理员，这次就成功，不会弹 UAC。
     match run_netsh(&netsh_arguments(exists, &ports, &profile, &nonce)) {
         Ok(output) if output.status.success() => {
+            record_state(&config.data.dir, &ports, &profile);
             return FirewallOutcome::Ensured {
                 ports,
                 profile,
@@ -279,9 +335,13 @@ pub fn ensure(config: &Config) -> FirewallOutcome {
 
     let hint = manual_add_command(&ports, &profile);
     let background_nonce = nonce.clone();
+    let background_ports = ports.clone();
+    let background_profile = profile.clone();
+    let background_data_dir = config.data.dir.clone();
     std::thread::spawn(move || match launch_elevated(&arguments) {
         Ok(()) => {
             if wait_for_nonce(&background_nonce, std::time::Duration::from_secs(8)) {
+                record_state(&background_data_dir, &background_ports, &background_profile);
                 tracing::info!(
                     rule = RULE_NAME,
                     "已通过 UAC 提权写入 Windows 入站防火墙规则"
@@ -330,6 +390,8 @@ fn wait_for_nonce(nonce: &str, timeout: std::time::Duration) -> bool {
             "show".into(),
             "rule".into(),
             format!("name={RULE_NAME}"),
+            // 规则描述只在 verbose 输出里；不加 verbose 就永远看不到 nonce。
+            "verbose".into(),
         ]) && contains_bytes(&output.stdout, nonce)
         {
             return true;
@@ -527,6 +589,51 @@ mobile_dir = "apps/mobile-web/dist"
         assert_eq!(first.len(), 8);
         assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
         assert_ne!(first, second);
+    }
+
+    #[test]
+    fn applied_state_matches_only_when_ports_and_profile_are_unchanged() {
+        let recorded = "ports=8443,8787\nprofile=any\n";
+        assert!(applied_matches(Some(recorded), "8443,8787", "any"));
+        assert!(
+            !applied_matches(Some(recorded), "9000,8787", "any"),
+            "端口变了要重新写"
+        );
+        assert!(
+            !applied_matches(Some(recorded), "8443,8787", "private"),
+            "profile 变了要重新写"
+        );
+        assert!(
+            !applied_matches(None, "8443,8787", "any"),
+            "没有状态文件就检查一次"
+        );
+        assert!(!applied_matches(
+            Some("ports=8443,8787\n"),
+            "8443,8787",
+            "any"
+        ));
+        // 允许行首尾空白与 Windows 换行。
+        assert!(applied_matches(
+            Some(" ports=8443,8787 \r\n profile=any \r\n"),
+            "8443,8787",
+            "any"
+        ));
+    }
+
+    #[test]
+    fn records_and_reads_applied_state() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/elib-test-tmp")
+            .join(format!("firewall-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let data_dir = dir.to_string_lossy().to_string();
+
+        assert!(read_state(&data_dir).is_none());
+        record_state(&data_dir, "8443,8787", "any");
+        let read_back = read_state(&data_dir).expect("状态文件应写入成功");
+        assert!(applied_matches(Some(&read_back), "8443,8787", "any"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
