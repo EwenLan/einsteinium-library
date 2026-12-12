@@ -1197,8 +1197,9 @@ features/scanner/
 - `[tls].auto_generate = false`：完全交给外部 CA 管理——不生成、不探测 IP、不重签，只按 `cert_path`/`key_path`
   是否存在决定是否启用 HTTPS。
 - 生成失败不阻断启动：已有证书则继续用，没有则降级 HTTP 并在日志说明原因。
-- 若 `certs/elib-ca.key` 是旧版脚本生成的 **RSA** 私钥，rcgen（ring 后端）无法用它续签：
-  此时保留原证书并给出提示；需要自动重签时删掉 `certs/` 让程序重新生成 P-256 的一套。
+- 旧版脚本生成的 **RSA CA** 可以继续复用：`rcgen` + ring 能从 PEM 读入 RSA 私钥并签发（PKCS#1 v1.5 + SHA-256），
+  只是 ring 不能**生成** RSA 密钥。因此新生成的 CA/叶证书一律 P-256，而历史上由 `gen-cert.sh` 产的 RSA CA
+  仍可用于自动重签叶证书（实测：老 RSA CA + 新 P-256 叶证书，链校验通过）。
 
 `scripts/gen-cert.sh` / `scripts/gen-cert.ps1` 仍保留，用于**预置/外部签发**（把证书放到配置路径后
 `auto_generate` 可以关掉），不再被发行流程调用。

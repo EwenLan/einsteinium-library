@@ -550,9 +550,9 @@ pnpm start
   - 手工端到端：空目录启动 → 生成 `elib-ca.crt/key`、`elib-cert.pem/key`、`elib-ca.mobileconfig`；Node/OpenSSL 校验 `authorized=true`、TLS1.3、`prime256v1`、SAN=`localhost,127.0.0.1,192.168.1.20`、HTTP 200；把 `public_host` 改成 `10.1.2.3` 重启 → 日志 `missing=ip:10.1.2.3`、叶证书重签、CA 不变、`lan_url` 与 SAN 同步。
   - 无参数启动：释放 7 个内置文件（config + 前端）、自动建号、自动生成证书、横幅打印地址（本机因用户自带发行版占用 8787/8443，改用备用端口验证）。
   - `pnpm package` 全流程通过：release exe 15.9 MB、zip 6.4 MB，自检“不带参数启动 → admin 登录 → 9 项运行期资源 → HTTPS 200（P-256）”；`cargo fmt` / `clippy -D warnings` 通过。
+  - **真机/实装验收**：把新 exe 覆盖到用户本机 `C:\Users\ewen_\Softwares\einsteinium-library-0.1.0-x64`（保留 config/certs/data），**双击（无参数）**直接进入 serve；当时机器 IP 已从 192.168.1.20 变成 192.168.1.7，程序自动识别并**用旧 RSA CA 重签了叶证书**（日志 `missing=ip:192.168.1.7`），`lan_url` 同步为 `https://192.168.1.7:8443/m/`，链校验通过、HTTPS 监听正常。这条同时证明了“旧版脚本的 RSA CA 仍可用于重签”（ring 能读 RSA 私钥签名，只是不能生成 RSA 密钥）。
 - **未完成 / 阻塞**：
   - 真机（iOS/Android）安装新 CA 后复测实时扫码尚未做。
-  - 旧脚本生成的 RSA `certs/elib-ca.key` 无法被 ring 续签：本机仓库里仍是那套 RSA 证书（SAN 已含当前 IP，所以不会触发重签）；需要 P-256 时删掉 `certs/` 重启即可。
   - 初始口令仍靠横幅/日志提示改密，没有 `must_change_password` 字段。
 - **新增决策**：ADR-049。
 - **下一步**：真机验证；加首登强制改密；Windows 代码签名。
