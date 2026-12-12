@@ -23,6 +23,7 @@ pub const RULE_NAME: &str = "Einsteinium Library";
 
 /// 防火墙规则处理结果（由 `main` 负责打印）。
 #[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub enum FirewallOutcome {
     /// 配置里关掉了（`manage_firewall = false`）。
     Disabled,
@@ -48,6 +49,7 @@ pub enum FirewallOutcome {
 const STATE_FILE: &str = "firewall-applied.txt";
 
 /// 解析状态文件内容，判断是否与期望一致。
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn applied_matches(recorded: Option<&str>, ports: &str, profile: &str) -> bool {
     let Some(recorded) = recorded else {
         return false;
@@ -170,9 +172,9 @@ pub fn manual_add_command(ports: &str, profile: &str) -> String {
 
 /// 确保入站规则存在；非 Windows 平台返回 [`FirewallOutcome::Unsupported`]，不执行任何命令。
 #[cfg(not(windows))]
-pub fn ensure(config: &Config) -> FirewallOutcome {
+pub fn ensure(config: &Config, https_enabled: bool) -> FirewallOutcome {
     // 这里仍然算一次"如果执行会用的参数"，方便非 Windows 上排障与单测覆盖纯逻辑。
-    let ports = ports_argument(&[web_port(config, true)]);
+    let ports = ports_argument(&[web_port(config, https_enabled)]);
     let profile = normalize_profile(&config.server.firewall_profile);
     tracing::debug!(
         rule = RULE_NAME,

@@ -264,7 +264,7 @@
 | M10-06 | macOS 部署文档与 launchd（可选） | 按文档可开机自启；日志位置明确 | M9 | S | TODO |
 | M10-07 | 发布清单与版本号策略 | 备份→迁移→冒烟→回滚步骤明确；CHANGELOG | M10-02 | S | TODO |
 | M10-08 | 备份恢复演练签字 | 真恢复一次；记录耗时与数据校验结果 | M9-05 | S | TODO |
-| M10-09 | 单文件发行包 + 运行期证书（`scripts/publish.ps1`） | 一条命令产出 exe + zip；**双击（无参数）即启动 serve**；空目录释放 config/前端并建库；首次启动自动生成 P-256 CA + 服务器证书 + iOS 描述文件；改 `public_host`/换 IP 重启后自动用原 CA 重签；`auto_generate=false` 时完全交给外部证书；首次启动自动建 `admin`；自检用初始口令真实登录、HTTPS 可用；升级不覆盖已有配置/数据 | M2, M5-08 | M | DONE |
+| M10-09 | 单文件发行包 + 运行期证书（`scripts/publish.ps1`、`scripts/publish.sh`） | 一条命令产出单文件可执行程序 + zip（Windows `.exe`，macOS/Linux 无后缀）；**无参数即启动 serve**；空目录释放 config/前端并建库；首次启动自动生成 P-256 CA + 服务器证书 + iOS 描述文件；改 `public_host`/换 IP 重启后自动用原 CA 重签；`auto_generate=false` 时完全交给外部证书；首次启动自动建 `admin`；自检用初始口令真实登录、HTTPS 可用；升级不覆盖已有配置/数据 | M2, M5-08 | M | DONE |
 | M10-10 | Windows 入站防火墙规则（启动即管理员） | release exe 由 build.rs 嵌入 `requireAdministrator` 清单，双击时系统弹一次 UAC、进程从头是管理员，`ensure` 直接调 `netsh`（add/set 幂等，只解析退出码）；端口/profile 未变且规则仍在时用 `<data.dir>/firewall-applied.txt` 跳过；失败只 WARN + 可复制命令，不阻断启动；**已删除**运行期提权/nonce/等待校验与 `firewall-apply` 子命令；debug 构建不带清单（开发与打包自检不受影响）；Linux/macOS 不编译该能力 | M10-09 | M | DONE |
 | M10-11 | IPv4 + IPv6 双栈监听与地址展示 | 默认同时监听 `0.0.0.0` 与 `::`（HTTP/HTTPS 各两个）；两族地址都能打开管理端/手机端；某族监听失败只告警不阻断；证书 SAN 同时含 IPv4 与 IPv6 及 `::1`；终端打印两族 URL + 监听列表；`address_family`（默认 `ipv6`）决定二维码/主地址；只绑回环时 IPv6 收窄为 `::1` | M10-09 | M | DONE |
 | M10-12 | 单端口同源（管理端 / 手机端按路径区分） | 只监听一个端口：/ 管理端、/m/ 手机端、/setup 证书页、/api/v1 接口同源；端口由实际是否启用 HTTPS 决定（irewall::web_port() 单一实现，监听/URL/二维码/防火墙共用）；默认 HTTPS 8443，cookie_secure 默认 true；/setup 提示自签证书先点继续；publish 自检覆盖 4 条路径 | M10-11 | M | DONE |

@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-10 02:40（Asia/Shanghai）
+> 最后更新：2026-12-13 03:30（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -153,6 +153,16 @@
 - 已把旧启动脚本改名为 `pnpm start`；数据库改名为 `data/elib.db`；证书改名为 `certs/elib-*`；服务横幅、CLI about、User-Agent、手机端示例/文案、脚本与文档中的旧命名全部清理。
 - 已复制并校验现有业务数据到 `data/elib.db`，重新生成服务器证书与 mobileconfig；`pnpm start`、设置页、登录、书目查询、MCP 查询均验证通过，源码/文档中不再有旧命名。
 - 本次变更将提交并推送；后续每项工作按 AGENTS 第 15 节执行。
+
+### 2.17 第十七段：macOS/Linux 发行脚本（2026-12-13）
+
+- 拉取远端 18 个提交（单文件发行、运行期证书、单端口、Windows 打包/防火墙等）后，新增 `scripts/publish.sh`。
+- 脚本对齐 `publish.ps1`：前端构建 → `cargo test --workspace` → 组装嵌入根（清空 `proxy_url`/`google_api_key`）→ release 编译 → 打包二进制 + `启动说明.txt` + zip + SHA256 → 空目录 release 自检。
+- macOS/Linux 产物命名含平台与架构：`einsteinium-library-<版本>-<macos|linux>-<x64|arm64>.zip`；`package.json` 新增 `package:unix`。
+- 自检使用随机端口、`public_host=127.0.0.1`、`bind=127.0.0.1`、关闭防火墙写入；校验 9 项运行期资源、已有 config 不被覆盖、`admin/Changeme_123` 登录、`/`、`/m/`、`/setup`、`/api/v1/health` 均 200。
+- 修复远端在非 Windows 上的编译问题：`firewall::ensure` 的 Unix 签名缺少 `https_enabled`，并给 Windows-only 的 console/firewall 代码加 `cfg_attr(not(windows), allow(dead_code))`，使 macOS clippy `-D warnings` 通过。
+- 验证：macOS x64 全流程通过，产物 `dist/einsteinium-library-0.1.0-macos-x64.zip`（7.0 MB，SHA256 `f66b484f90c01f582f69a911d5e6d32a0473f30b6f49958126871aae2a708daa`）；zip 内二进制权限 0755。
+- 尚未在真实 Linux 主机执行；脚本仅使用 POSIX 工具 + `zip`/`curl`/`node`，依赖检查会在启动时明确报错。
 
 ## 3. 需求结论（已确认）
 

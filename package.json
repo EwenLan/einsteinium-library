@@ -17,7 +17,8 @@
     "check": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace && pnpm typecheck && pnpm -r --if-present test",
     "cert": "./scripts/gen-cert.sh",
     "cert:win": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/gen-cert.ps1",
-    "package": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1"
+    "package": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/publish.ps1",
+    "package:unix": "bash scripts/publish.sh"
   },
   "devDependencies": {
     "@types/node": "26.6.11",

@@ -1,7 +1,7 @@
 # AGENTS.md — 工程契约与 Agent 协作指南
 
 > 本仓库可能长期由 AI Agent 迭代开发。本文件是**硬性工程契约**：定义技术栈、分层、命令、测试、安全与文档纪律。
-> 版本：0.9 · 更新：2026-12-10 · 状态：**标签权限 + 馆藏计数 + 扫码采编/编辑 + 借还/保留 + 导出/QR/MCP 可运行，v1 完整业务未实现**
+> 版本：0.10 · 更新：2026-12-13 · 状态：**标签权限 + 馆藏计数 + 扫码采编/编辑 + 借还/保留 + 导出/QR/MCP 可运行，v1 完整业务未实现**
 
 ## 1. 指令优先级
 
@@ -31,12 +31,12 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 
 如果 `HANDOFF.md` 的「当前状态」与本文件冲突，先修正文档再写代码。
 
-## 4. 当前状态（2026-12-10）
+## 4. 当前状态（2026-12-13）
 
 - 已落地**可运行的标签权限馆藏管理系统**：Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP stdio server；`pnpm start` 可启动。
 - 已实现：Cargo workspace（domain/app/infra/api/server/mcp）、启动目录 `config.toml`、Provider 链、SQLite 迁移、ISBN 校验（含附加码/附加二维码过滤）、书目查询/录入、Argon2id、会话/CSRF、**多权限标签**（admin/librarian/book_manager/reader 可组合，admin 仅账号管理）、账号创建/编辑/重置密码/软删除/标签编辑、馆藏计数、扫码采编、重复 ISBN 确认、增/减馆藏二次确认、下架、借出/归还/保留/释放、书目类型标签与按标签搜索、图书馆员编辑书目元数据、Excel 全量导出、桌面 3 秒实时动态、登录页/顶栏手机端二维码、MCP 书目工具 + Harness SKILL、HTTPS 自签 CA。
 - **尚未实现**：副本/馆藏码/位置（目前用书目计数表达多册）、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、SSE/WebSocket（当前轮询）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
-- 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（发行打包，单文件 exe）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`。其余命令是目标契约，随 M1+ 落地。
+- 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（Windows 发行打包）、`pnpm package:unix`（macOS/Linux 发行打包）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`。其余命令是目标契约，随 M1+ 落地。
 - 严禁在 README、HANDOFF 或提交信息中把未实现功能描述为已可用。
 
 ## 5. v1 产品边界
@@ -103,7 +103,8 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 | 检查契约漂移 | `pnpm check:api` |
 | 生成 5 万种子数据 | `cargo run -p elib-tools --bin seed -- --books 50000` |
 | 生成本地 TLS 证书 | `./scripts/gen-cert.sh`（macOS/Linux）或 `pwsh -File scripts/gen-cert.ps1`（Windows，等价产物） |
-| 生成发行版（单文件 exe + zip） | `pnpm package`（等价 `pwsh -File scripts/publish.ps1`；构建前端 + 重新生成证书 + 测试 + release 编译 + 打包 + 自检） |
+| 生成发行版（Windows，单文件 exe + zip） | `pnpm package`（等价 `pwsh -File scripts/publish.ps1`；前端 + 测试 + release 编译 + 打包 + 自检） |
+| 生成发行版（macOS/Linux，单文件可执行程序 + zip） | `pnpm package:unix`（等价 `bash scripts/publish.sh`；前端 + 测试 + release 编译 + 打包 + 自检） |
 | 备份数据库 | `./scripts/backup.sh` |
 | 生产构建 | `pnpm build` |
 | 编译 MCP | `cargo build -p elib-mcp` |

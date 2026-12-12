@@ -19,6 +19,8 @@
 //!
 //! 非 Windows 平台两个函数都是空操作，也不含任何 Windows 专有代码。
 
+#![cfg_attr(not(windows), allow(dead_code))]
+
 use std::sync::OnceLock;
 
 const CP_UTF8: u32 = 65001;

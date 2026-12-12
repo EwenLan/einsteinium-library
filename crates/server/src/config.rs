@@ -49,6 +49,7 @@ pub struct ServerConfig {
     /// 仅 Windows：启动时确保防火墙入站规则放行 HTTP/HTTPS 端口（需要管理员权限）。
     /// 其他平台忽略。
     #[serde(default = "default_true")]
+    #[cfg_attr(not(windows), allow(dead_code))]
     pub manage_firewall: bool,
     /// 仅 Windows：入站规则生效的网络配置文件（`any` / `private,domain` / `public` …）。
     #[serde(default = "default_firewall_profile")]

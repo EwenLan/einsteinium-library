@@ -1,6 +1,6 @@
 # DESIGN.md — 系统结构与算法设计
 
-> 版本：0.7 · 2026-12-10 · 对应 `AGENTS.md` v0.9
+> 版本：0.8 · 2026-12-13 · 对应 `AGENTS.md` v0.10
 > 本文描述**目标架构**；扫码、书目录入、多权限标签与多册计数借还已实现（见 `TASKS.md` 的初始功能纵切片），v1 完整业务尚未实现。
 
 ## 1. 目标与非目标
@@ -1256,13 +1256,13 @@ HTTPS 都能通过校验。
 
 首次监听 `0.0.0.0` 时 macOS 会弹出“是否允许接受传入网络连接”，必须允许；否则手机无法访问。若管理员更换 Wi-Fi 或 IP 变化，地址与证书都要重新确认。
 
-### 12.4 发行版打包（单文件 exe）
+### 12.4 发行版打包（单文件可执行程序）
 
-`scripts/publish.ps1` 产出一个**单文件可执行程序**加一个 zip；目标机器不需要 Node、pnpm、Rust 或 OpenSSL。
+`scripts/publish.ps1`（Windows）与 `scripts/publish.sh`（macOS/Linux）产出一个**单文件可执行程序**加一个 zip；目标机器不需要 Node、pnpm、Rust 或 OpenSSL。
 
-双击即用：不带任何子命令启动时默认进入 `serve`（`Cli.command: Option<Command>` + `ServeArgs` 的手写 `Default`
+直接运行：不带任何子命令启动时默认进入 `serve`（`Cli.command: Option<Command>` + `ServeArgs` 的手写 `Default`
 提供 `config.toml`），因此**不需要任何启动参数**。需要显式指定配置时才用
-`einsteinium-library.exe serve --config <路径>`。
+`einsteinium-library[.exe] serve --config <路径>`。
 
 控制台准备（`console::prepare()`，`main` 的第一步，仅 Windows 有实际动作）：双击启动时有**两类**不同的"乱码"。
 
@@ -1282,6 +1282,17 @@ HTTPS 都能通过校验。
 与新控制台的初始代码页，而本程序输出的是自己写的字节、代码页由 `SetConsoleOutputCP` 显式切换，走同一条渲染
 路径，所以清单不会带来额外效果；它还要求 Windows 10 1903+，并会顺带改变子进程（如 `netsh`）的 A 代码页，
 收益为零而变量更多。
+
+两个脚本共用同一套流程与自检标准：前端构建 → `cargo test --workspace` → 组装嵌入根（清空开发机
+`proxy_url` / `google_api_key`）→ `cargo build --release -p elib-server` → 打包 zip + SHA256 → 空目录启动自检。
+
+- Windows：`packageName = einsteinium-library-<version>-<arch>`，产物含 `einsteinium-library.exe`；
+  因 release exe 带 `requireAdministrator` 清单，非交互自检用同源 debug 构建。
+- macOS/Linux：`packageName = einsteinium-library-<version>-<platform>-<arch>`（`macos`/`linux`，`x64`/`arm64`），
+  产物含无后缀的 `einsteinium-library`；无 UAC，自检直接运行 release 产物。
+- 自检配置使用随机端口、`public_host = "127.0.0.1"`、`bind = "127.0.0.1"`、关闭防火墙写入；
+  校验 9 项运行期资源、已有 `config.toml` 不被覆盖、`admin / Changeme_123` 登录、`/`、`/m/`、`/setup`、
+  `/api/v1/health` 全部 200。
 
 构建期（`crates/server/build.rs`）把下列内容编进二进制：
 
@@ -1309,7 +1320,7 @@ HTTPS 都能通过校验。
 该逻辑幂等，之后每次启动都不会重复创建。发行包自检会用这个口令走一次真实登录接口。
 
 打包脚本的验收链：前端构建 → `cargo test --workspace` → `cargo build --release`
-→ 组装 zip → 在空目录**不带参数**启动 exe，校验 `certs/`（运行期生成）、`apps/*/dist`、`data/elib.db`、
+→ 组装 zip → 在空目录**不带参数**启动程序，校验 `certs/`（运行期生成）、`apps/*/dist`、`data/elib.db`、
 已有 `config.toml` 未被覆盖、`admin / Changeme_123` 可登录、HTTPS 可用。任何一步失败即中止并保留现场。
 
 已知限制：发行包自检不覆盖真机安装证书；`auto_generate=false` 时证书完全由运维负责（过期/换 IP 都不会自动处理）。
