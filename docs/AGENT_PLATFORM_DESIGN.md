@@ -1320,3 +1320,53 @@ Job 提交 -> 内存队列 -> 内存 claim -> 内存状态机 -> 内存 effect �
 - Phase 2 command_idempotency 内存缓存（Backlog）；
 - 如需持久化 Job，另立 ADR 和 `SqliteJobStore` 适配器；
 - Agent 版本兼容、跨重启 SSE、跨进程 Job 共享均不在当前版本。
+
+## 24. 第一版实现状态（2026-12-13）
+
+### 24.1 已实现
+
+- 新增 `elib-jobs`：Job/FSM/AgentDescriptor/Registry 契约与表驱动校验；
+- 新增 `elib-runtime`：内存 `JobScheduler`、固定 Immediate/Batch/Maintenance Worker、优先级队列、取消、SSE 事件广播；
+- 新增 `elib-agents`：`ExportAgent`，表驱动单步 FSM；
+- `elib-server` 启动时创建 Agent 平台，`ApiState` 注入 `JobService`；
+- API：
+  - `POST /api/v1/jobs/export` -> 202；
+  - `GET /api/v1/jobs/{id}`；
+  - `GET /api/v1/jobs/{id}/events` SSE（snapshot + job 事件）；
+  - `GET /api/v1/jobs/{id}/download`；
+- 管理端“导出 Excel”改为提交 Job + SSE 等待 + 下载产物；
+- 单元测试覆盖 FSM 校验、运行时提交/成功/取消、Immediate 不走 Job。
+
+### 24.2 第一版未实现
+
+- 借出/归还/保留尚未改为 Immediate Agent（仍走现有同步 handler）；
+- `command_idempotency` 尚未落库；
+- MCP 尚未改为 `elib serve` 本地客户端；
+- 单实例锁、Immediate 闸门、DbService/DbTransaction、blocking 预创建池、worker_threads 自定义 RuntimeBuilder；
+- Job/SSE 产物只存在内存，重启丢失；
+- `elib mcp` 仍是独立 binary，未迁移。
+
+### 24.3 验证方式
+
+```bash
+cargo test --workspace
+pnpm typecheck
+pnpm build:web
+```
+
+手工：
+
+```bash
+# 以 librarian/book_manager 登录后
+curl -k -b cookie -H "X-CSRF-Token: ..." -X POST \
+  https://127.0.0.1:8443/api/v1/jobs/export
+# 返回 job_id 后可 GET /events 或 /download
+```
+
+### 24.4 下一步
+
+1. 单实例锁 + Immediate 闸门；
+2. `command_idempotency` 迁移与借还保留接入；
+3. MCP -> local HTTP client；
+4. blocking 预创建池与 RuntimeBuilder；
+5. Acquisition/Import Agent。

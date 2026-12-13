@@ -2,7 +2,7 @@
 
 面向小型工作室的自托管图书馆借阅管理系统，目标规模约 5 万册。Rust 后端在管理员 Mac 上单机运行，React + Ant Design 提供桌面管理端，手机浏览器通过局域网扫码完成采编、查询与借还；数据存 SQLite。
 
-> **当前状态（2026-12-10）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
+> **当前状态（2026-12-13）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路；新增**内存 Agent 平台 + 异步导出 Job + SSE 状态推送**。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
 
 ## 快速开始
 
@@ -200,6 +200,9 @@ crates/
   domain/       ISBN、书目/馆藏计数/标签、用户标签、借阅、保留模型（无 I/O）
   app/          采编/认证/借阅/保留/Excel 用例 + 端口
   db/           SQLite 打开/迁移/连接池/全部 Repository（唯一 sqlx 层）
+  jobs/         Job/FSM/Agent 契约
+  runtime/      内存 JobScheduler、Worker 池、SSE 事件
+  agents/       ExportAgent 等业务 Agent
   infra/        Provider、封面抓取、Argon2
   api/          axum 路由、标签权限提取器、problem+json
   server/       配置、TLS、静态资源、CLI
@@ -220,7 +223,7 @@ config.toml                    启动目录配置
 ## 验证
 
 ```bash
-cargo test --workspace        # 61 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
+cargo test --workspace        # 69 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
 pnpm typecheck                # 两个 app + 两个 package
 pnpm --filter @elib/shared test
 ```

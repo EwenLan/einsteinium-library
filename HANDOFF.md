@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 15:45（Asia/Shanghai）
+> 最后更新：2026-12-13 16:05（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -267,6 +267,14 @@
 - 已把配置写入 `config.toml` 的 `[runtime]`；当前 MacBook 先按 4/8/2/1/1 运行。
 - `docs/AGENT_PLATFORM_DESIGN.md` 第 8/17/19/23 节、`docs/RUNTIME_ARCHITECTURE.md` 顶部说明、TASKS M11-03/05/11/13/15 已同步。
 - 仍未实现代码；下一步 M11-01/02 平台骨架，先做内存调度、Immediate/ Durable 隔离、DbTransaction。
+
+### 2.33 第三十三段：第一版内存 Agent 平台与异步导出（2026-12-13）
+
+- 新增 `elib-jobs` / `elib-runtime` / `elib-agents`：表驱动 Agent/FSM 契约、内存 JobScheduler、固定 Immediate/Batch/Maintenance Worker、SSE 事件广播。
+- `ExportAgent` 接通现有 `CatalogService` 与 `books_to_xlsx`；API 新增 `POST /api/v1/jobs/export`、Job 快照、SSE、产物下载；管理端导出改为提交 Job + SSE + 下载。
+- 实测：librarian1 登录 → 提交导出 → `succeeded` count=12 → 下载 Excel 200；SSE snapshot 正常。
+- 当前未做：借还保留 Immediate 接入、command_idempotency、MCP 代理、单实例锁、DbService/DbTransaction、blocking 预创建、worker_threads RuntimeBuilder；文档与 TASKS 已标注。
+- 验证：69 个 Rust 测试、clippy、typecheck、admin/mobile build 通过。
 
 ## 3. 需求结论（已确认）
 
