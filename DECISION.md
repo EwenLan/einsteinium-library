@@ -60,7 +60,7 @@
 | ADR-057 | 统一 Agent 抽象，Immediate/Durable 两种执行模式 | Proposed |
 | ADR-058 | 数据库是平台持有的 DbService actor，不是逐条 SQL 的 Job | Accepted |
 | ADR-059 | Job 状态用 SSE 主动推送，MCP 转 progress notification | Accepted |
-| ADR-060 | command_idempotency 先 SQLite 同事务，后内存缓存 | Accepted |
+| ADR-060 | command_idempotency 先 SQLite 同事务，后内存缓存 | Accepted（明确拒绝 command write-behind） |
 
 ---
 
@@ -1001,6 +1001,7 @@
 - **背景**：借出/归还/保留需要命令去重；早期用 SQLite 表保证正确性，后期希望用内存缓存和异步 DB 写入降低 IO 压力。
 - **决策**：
   - Phase 1：`command_idempotency` 落 SQLite，与业务写同一事务；
+  - **明确拒绝**“先返回成功、后异步落库”的 command write-behind：它无法保证崩溃窗口不重复，不能用于借出/归还/保留；
   - Phase 2：内存缓存已完成响应，采用 **write-through**：先提交 SQLite，再写缓存；
   - 异步 DB 写入只允许“DbService 异步队列 + 等待 commit 后返回”，不允许“先返回、后落库”的 write-behind；
   - 缓存是可选的读加速，不是幂等事实源；

@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 15:00（Asia/Shanghai）
+> 最后更新：2026-12-13 15:15（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -245,6 +245,13 @@
 - 设计明确：Phase 1 SQLite 同事务；Phase 2 内存缓存必须 **write-through**（先 commit 再写缓存），单实例 singleflight；不允许“先返回后异步落库”的 write-behind。
 - 原因：write-behind 有崩溃窗口，会导致借出/归还重复；DbService 异步队列但等待 commit 是安全形态。
 - ADR-060、`docs/AGENT_PLATFORM_DESIGN.md` 21、TASKS M11-16/17 已同步。
+
+### 2.30 第三十段：拒绝 command write-behind（2026-12-13）
+
+- 用户提议 command_idempotency 先返回成功、内存缓存管理、异步落 SQLite。
+- 评估判定：可用于非关键旁路，但**不能用于借出/归还/保留**；崩溃窗口会丢幂等记录，重试可能重复借出/保留。
+- 文档明确：Phase 1 保持 SQLite 同事务；Phase 2 只做 write-through 读缓存；DbService 异步队列必须等待 commit；ADR-060 标注拒绝 command write-behind。
+- 若坚持 write-behind，只能降级为 best-effort 去重并接受重复风险，不作为默认实现。
 
 ## 3. 需求结论（已确认）
 
