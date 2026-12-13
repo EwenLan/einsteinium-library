@@ -812,12 +812,7 @@ name = "elib-mcp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chrono",
  "clap",
- "elib-app",
- "elib-db",
- "elib-domain",
- "elib-infra",
  "reqwest",
  "serde",
  "serde_json",

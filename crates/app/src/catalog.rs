@@ -163,6 +163,13 @@ impl CatalogService {
             .map_err(CatalogError::Repository)
     }
 
+    pub async fn find_by_id(&self, book_id: &str) -> Result<Option<Book>, CatalogError> {
+        self.repository
+            .find_by_id(book_id)
+            .await
+            .map_err(CatalogError::Repository)
+    }
+
     pub async fn list_all(&self) -> Result<Vec<Book>, CatalogError> {
         self.repository
             .list_all()

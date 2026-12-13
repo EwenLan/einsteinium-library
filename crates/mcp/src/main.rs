@@ -1,17 +1,13 @@
 //! Einsteinium Library 的 MCP stdio server。
 //!
-//! 只暴露书目查询/采编/编辑/增藏工具；没有账号管理、借出、归还、保留工具。
-//! 启动：`cargo run -p elib-mcp -- --config config.toml`
+//! 只做 stdio JSON-RPC 适配；实际的采编/查询通过 `elib serve` 本地 HTTP API 完成，
+//! 不打开 SQLite、不启动 Worker。启动：`ELIB_MCP_TOKEN=... cargo run -p elib-mcp -- --config config.toml`
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Duration;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use clap::Parser;
-use elib_app::{BookRepository, CatalogService, MetadataCache, MetadataProvider, MetadataService};
-use elib_db::{Database, DatabaseOptions, SqliteBookRepository, SqliteMetadataCache};
-use elib_infra::{DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock};
+use reqwest::{Client, Method, Url, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -26,6 +22,8 @@ const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 const JSONRPC_PARSE_ERROR: i64 = -32700;
 const JSONRPC_INTERNAL_ERROR: i64 = -32603;
+const DEFAULT_BASE_URL: &str = "https://127.0.0.1:8443";
+const MCP_TOKEN_ENV: &str = "ELIB_MCP_TOKEN";
 
 #[derive(Parser)]
 struct Cli {
@@ -36,59 +34,84 @@ struct Cli {
 
 #[derive(Debug, Deserialize)]
 struct Config {
-    data: DataConfig,
     #[serde(default)]
-    metadata: MetadataConfig,
+    mcp: McpConfig,
 }
 
-#[derive(Debug, Deserialize)]
-struct DataConfig {
-    dir: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct MetadataConfig {
-    #[serde(default = "default_providers")]
-    providers: Vec<String>,
+#[derive(Debug, Default, Deserialize)]
+struct McpConfig {
     #[serde(default)]
-    proxy_url: Option<String>,
+    base_url: String,
     #[serde(default)]
-    google_api_key: Option<String>,
-    #[serde(default = "default_timeout")]
-    timeout_seconds: u64,
-    #[serde(default = "default_ttl_days")]
-    cache_ttl_days: i64,
-}
-
-impl Default for MetadataConfig {
-    fn default() -> Self {
-        Self {
-            providers: default_providers(),
-            proxy_url: None,
-            google_api_key: None,
-            timeout_seconds: default_timeout(),
-            cache_ttl_days: default_ttl_days(),
-        }
-    }
-}
-
-fn default_providers() -> Vec<String> {
-    vec![
-        "google_books".into(),
-        "open_library".into(),
-        "douban".into(),
-    ]
-}
-fn default_timeout() -> u64 {
-    15
-}
-fn default_ttl_days() -> i64 {
-    30
+    token: String,
+    #[serde(default)]
+    ca_path: Option<String>,
 }
 
 pub(crate) struct McpServer {
-    pub(crate) catalog: Arc<CatalogService>,
-    pub(crate) repository: Arc<dyn BookRepository>,
+    client: Client,
+    base_url: String,
+    token: String,
+}
+
+impl McpServer {
+    pub(crate) async fn get(&self, path: &str, query: &[(&str, &str)]) -> anyhow::Result<Value> {
+        let url = self.url(path, query)?;
+        self.send(Method::GET, url, None).await
+    }
+
+    pub(crate) async fn post(&self, path: &str, body: Value) -> anyhow::Result<Value> {
+        let url = self.url(path, &[])?;
+        self.send(Method::POST, url, Some(body)).await
+    }
+
+    pub(crate) async fn patch(&self, path: &str, body: Value) -> anyhow::Result<Value> {
+        let url = self.url(path, &[])?;
+        self.send(Method::PATCH, url, Some(body)).await
+    }
+
+    fn url(&self, path: &str, query: &[(&str, &str)]) -> anyhow::Result<Url> {
+        let mut url = Url::parse(&format!("{}{}", self.base_url, path))
+            .with_context(|| format!("拼接 API 地址失败: {path}"))?;
+        if !query.is_empty() {
+            let mut pairs = url.query_pairs_mut();
+            for (key, value) in query {
+                pairs.append_pair(key, value);
+            }
+        }
+        Ok(url)
+    }
+
+    async fn send(&self, method: Method, url: Url, body: Option<Value>) -> anyhow::Result<Value> {
+        let mut request = self
+            .client
+            .request(method, url)
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
+            .header(header::ACCEPT, "application/json");
+        if let Some(body) = body {
+            request = request.json(&body);
+        }
+        let response = request.send().await.context("调用 elib serve API 失败")?;
+        let status = response.status();
+        let text = response.text().await.unwrap_or_default();
+        if !status.is_success() {
+            let detail = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .get("detail")
+                        .or_else(|| value.get("title"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or(text);
+            bail!("elib serve API {status}: {detail}");
+        }
+        if text.trim().is_empty() {
+            return Ok(Value::Null);
+        }
+        serde_json::from_str(&text).context("解析 elib serve API 响应失败")
+    }
 }
 
 #[tokio::main]
@@ -117,73 +140,42 @@ fn load_config() -> anyhow::Result<Config> {
 }
 
 async fn build_server(config: &Config) -> anyhow::Result<McpServer> {
-    let db = open_db(config).await?;
-    let timeout = Duration::from_secs(config.metadata.timeout_seconds);
-    let direct = build_client(None, timeout)?;
-    let proxied = build_client(config.metadata.proxy_url.as_deref(), timeout)?;
-    let providers = build_providers(config, &direct, &proxied)?;
-    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(db.clone()));
-    let metadata = Arc::new(MetadataService::new(
-        providers,
-        cache,
-        Arc::new(SystemClock),
-        chrono::Duration::days(config.metadata.cache_ttl_days),
-    ));
-    let repository: Arc<dyn BookRepository> = Arc::new(SqliteBookRepository::new(db));
-    let catalog = Arc::new(CatalogService::new(
-        metadata,
-        repository.clone(),
-        Arc::new(SystemClock),
-    ));
+    let token = std::env::var(MCP_TOKEN_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            let value = config.mcp.token.trim().to_string();
+            (!value.is_empty()).then_some(value)
+        })
+        .context("未配置 MCP 服务令牌：设置 ELIB_MCP_TOKEN 或 [mcp].token")?;
+    let base_url = if config.mcp.base_url.trim().is_empty() {
+        DEFAULT_BASE_URL.to_string()
+    } else {
+        config.mcp.base_url.trim().trim_end_matches('/').to_string()
+    };
+    let mut builder = Client::builder()
+        .timeout(std::time::Duration::from_secs(60))
+        .user_agent("einsteinium-library-mcp/0.2");
+    if let Some(path) = config
+        .mcp
+        .ca_path
+        .as_deref()
+        .filter(|path| !path.is_empty())
+    {
+        let pem = std::fs::read(path).with_context(|| format!("读取 MCP CA 证书 {path} 失败"))?;
+        let certificate = reqwest::Certificate::from_pem(&pem)
+            .with_context(|| format!("解析 MCP CA 证书 {path} 失败"))?;
+        builder = builder.add_root_certificate(certificate);
+    } else {
+        // 默认 127.0.0.1 自签证书；生产可配置 ca_path 校验。
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    let client = builder.build().context("创建 MCP HTTP 客户端失败")?;
     Ok(McpServer {
-        catalog,
-        repository,
+        client,
+        base_url,
+        token,
     })
-}
-
-fn build_providers(
-    config: &Config,
-    direct: &reqwest::Client,
-    proxied: &reqwest::Client,
-) -> anyhow::Result<Vec<Arc<dyn MetadataProvider>>> {
-    let mut providers: Vec<Arc<dyn MetadataProvider>> = Vec::new();
-    for name in &config.metadata.providers {
-        let provider: Arc<dyn MetadataProvider> = match name.as_str() {
-            "douban" => Arc::new(DoubanProvider::new(direct.clone())),
-            "google_books" => Arc::new(GoogleBooksProvider::new(
-                proxied.clone(),
-                config
-                    .metadata
-                    .google_api_key
-                    .clone()
-                    .or_else(|| std::env::var("GOOGLE_BOOKS_API_KEY").ok()),
-            )),
-            "open_library" => Arc::new(OpenLibraryProvider::new(proxied.clone())),
-            other => anyhow::bail!("未知的书目源: {other}"),
-        };
-        providers.push(provider);
-    }
-    if providers.is_empty() {
-        anyhow::bail!("[metadata].providers 为空");
-    }
-    Ok(providers)
-}
-
-async fn open_db(config: &Config) -> anyhow::Result<Database> {
-    let path = PathBuf::from(&config.data.dir).join("elib.db");
-    Database::open(DatabaseOptions::new(path))
-        .await
-        .map_err(anyhow::Error::from)
-}
-
-fn build_client(proxy_url: Option<&str>, timeout: Duration) -> anyhow::Result<reqwest::Client> {
-    let mut builder = reqwest::Client::builder()
-        .timeout(timeout)
-        .user_agent("einsteinium-library-mcp/0.1");
-    if let Some(raw) = proxy_url.map(str::trim).filter(|value| !value.is_empty()) {
-        builder = builder.proxy(reqwest::Proxy::all(raw).context("代理地址无效")?);
-    }
-    builder.build().context("创建 HTTP 客户端失败")
 }
 
 async fn run_stdio(server: McpServer) -> anyhow::Result<()> {

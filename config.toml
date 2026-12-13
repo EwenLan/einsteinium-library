@@ -69,3 +69,7 @@ cache_ttl_days = 30
 [web]
 admin_dir = "apps/admin-web/dist"
 mobile_dir = "apps/mobile-web/dist"
+
+[mcp]
+# 本地 MCP 服务令牌；建议用 ELIB_MCP_TOKEN 环境变量而不是写进仓库
+token = ""

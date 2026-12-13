@@ -14,6 +14,15 @@ pub struct Config {
     pub tls: TlsConfig,
     #[serde(default)]
     pub runtime: RuntimeConfig,
+    #[serde(default)]
+    pub mcp: McpConfig,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct McpConfig {
+    /// 本地 MCP 服务令牌；为空时读取 ELIB_MCP_TOKEN 环境变量。
+    #[serde(default)]
+    pub token: String,
 }
 
 #[derive(Debug, Deserialize)]

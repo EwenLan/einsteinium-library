@@ -10,12 +10,7 @@ name = "elib-mcp"
 path = "src/main.rs"
 
 [dependencies]
-elib-domain.workspace = true
-elib-app.workspace = true
-elib-infra.workspace = true
-elib-db.workspace = true
 anyhow.workspace = true
-chrono.workspace = true
 clap.workspace = true
 reqwest.workspace = true
 serde.workspace = true

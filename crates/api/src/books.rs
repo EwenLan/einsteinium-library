@@ -326,6 +326,22 @@ pub(crate) struct UpdateBookRequest {
     tags: Option<Vec<String>>,
 }
 
+pub(crate) async fn get_book_record(
+    State(state): State<Arc<ApiState>>,
+    _auth: CanQuery,
+    Path(id): Path<String>,
+) -> Result<Json<BookRecordResponse>, ApiError> {
+    let book = state.catalog.find_by_id(&id).await?.ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "BOOK_NOT_FOUND",
+            "书目不存在",
+            "找不到对应书目",
+        )
+    })?;
+    Ok(Json(BookRecordResponse::from(book)))
+}
+
 pub(crate) async fn update_book(
     State(state): State<Arc<ApiState>>,
     auth: CanEditBooks,

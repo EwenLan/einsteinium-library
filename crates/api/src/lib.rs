@@ -33,6 +33,7 @@ pub struct ApiState {
     pub covers: Arc<dyn CoverFetcher>,
     pub jobs: Arc<dyn JobService>,
     pub immediate_gate: Arc<ImmediateGate>,
+    pub mcp_token: Option<String>,
     pub version: &'static str,
     pub lan_url: String,
     pub https_enabled: bool,
@@ -72,7 +73,9 @@ pub fn router(state: Arc<ApiState>) -> Router {
         )
         .route(
             "/api/v1/books/{id}",
-            patch(books::update_book).delete(books::withdraw_book),
+            get(books::get_book_record)
+                .patch(books::update_book)
+                .delete(books::withdraw_book),
         )
         .route("/api/v1/tags", get(books::list_tags))
         .route("/api/v1/loans", get(loans::list_loans).post(loans::borrow))

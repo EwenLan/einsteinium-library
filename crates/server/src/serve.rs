@@ -220,6 +220,10 @@ fn build_state(
         covers: services.covers,
         jobs,
         immediate_gate: Arc::new(ImmediateGate::new(config.runtime.immediate_max_inflight)),
+        mcp_token: std::env::var("ELIB_MCP_TOKEN").ok().or_else(|| {
+            let value = config.mcp.token.trim().to_string();
+            (!value.is_empty()).then_some(value)
+        }),
         version: env!("CARGO_PKG_VERSION"),
         lan_url: mobile_url,
         https_enabled: tls.https_enabled,

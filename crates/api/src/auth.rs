@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use elib_app::AuthContext;
+use elib_domain::{Role, User, UserStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::{ApiError, ApiState, users::UserResponse};
@@ -94,6 +95,9 @@ impl FromRequestParts<Arc<ApiState>> for AuthUser {
         parts: &mut axum::http::request::Parts,
         state: &Arc<ApiState>,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(context) = service_context(state, &parts.headers) {
+            return Ok(Self(context));
+        }
         let token =
             session_token(&parts.headers).ok_or_else(|| ApiError::unauthorized("请先登录"))?;
         let context = state
@@ -406,6 +410,28 @@ fn is_lan_host(host: &str) -> bool {
         }
         Err(_) => false,
     }
+}
+
+fn service_context(state: &ApiState, headers: &HeaderMap) -> Option<AuthContext> {
+    let expected = state.mcp_token.as_deref()?;
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let token = value.strip_prefix("Bearer ")?;
+    if token != expected {
+        return None;
+    }
+    Some(AuthContext {
+        user: User {
+            id: "service:mcp".to_string(),
+            username: "mcp".to_string(),
+            display_name: "MCP Service".to_string(),
+            tags: vec![Role::Librarian],
+            status: UserStatus::Active,
+            created_at: String::new(),
+            last_login_at: None,
+        },
+        session_id: "service:mcp".to_string(),
+        csrf_token: String::new(),
+    })
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {

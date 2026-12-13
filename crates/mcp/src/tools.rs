@@ -1,13 +1,14 @@
-use serde_json::{Value, json};
+use anyhow::bail;
+use serde_json::{Map, Value, json};
 
 use crate::McpServer;
-use elib_app::BookUpdate;
-use elib_domain::Book;
 
 const DEFAULT_TOOL_LIMIT: u64 = 20;
 const MAX_TOOL_LIMIT: u64 = 100;
 const DEFAULT_COPIES: u64 = 1;
 const MAX_COPIES: u64 = 100;
+const BOOKS_PATH: &str = "/api/v1/books";
+const TAGS_PATH: &str = "/api/v1/tags";
 
 pub(crate) fn tool_definitions() -> Vec<Value> {
     vec![
@@ -121,54 +122,62 @@ pub(crate) async fn call_tool(
         "create_book_from_isbn" => create_book(server, args).await,
         "add_book_copies" => add_copies(server, args).await,
         "update_book" => update_book(server, args).await,
-        "list_tags" => Ok(json!({"items": server.catalog.list_tags().await?})),
-        other => anyhow::bail!("未知工具: {other}"),
-    }
-}
-
-fn nullable_string(args: &Value, key: &str) -> Option<Option<String>> {
-    match args.get(key) {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(Value::String(value)) => Some(Some(value.clone())),
-        Some(_) => Some(None),
-    }
-}
-
-fn nullable_i32(args: &Value, key: &str) -> Option<Option<i32>> {
-    match args.get(key) {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(value) => Some(value.as_i64().and_then(|n| i32::try_from(n).ok())),
+        "list_tags" => server.get(TAGS_PATH, &[]).await,
+        other => bail!("未知工具: {other}"),
     }
 }
 
 async fn search_books(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
     let query = args.get("query").and_then(Value::as_str).unwrap_or("");
-    let tag = args.get("tag").and_then(Value::as_str);
+    let tag = args.get("tag").and_then(Value::as_str).unwrap_or("");
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_TOOL_LIMIT)
-        .clamp(1, MAX_TOOL_LIMIT) as u32;
-    let books = server.catalog.search(query, tag, limit).await?;
-    Ok(json!({"items": books}))
+        .clamp(1, MAX_TOOL_LIMIT);
+    let limit_text = limit.to_string();
+    let value = server
+        .get(
+            BOOKS_PATH,
+            &[("q", query), ("tag", tag), ("limit", &limit_text)],
+        )
+        .await?;
+    let items = value
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|item| item.get("book").cloned().unwrap_or(item))
+        .collect::<Vec<_>>();
+    Ok(json!({"items": items}))
 }
 
 async fn get_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
     let id = args.get("id").and_then(Value::as_str);
     let isbn = args.get("isbn").and_then(Value::as_str);
-    let book = if let Some(id) = id {
-        server.repository.find_by_id(id).await?
-    } else if let Some(isbn) = isbn {
-        server.repository.find_by_isbn(isbn).await?
-    } else {
-        anyhow::bail!("需要 id 或 isbn");
-    };
-    match book {
-        Some(book) => Ok(json!(book)),
-        None => anyhow::bail!("书目不存在"),
+    if let Some(id) = id {
+        return server
+            .get(&format!("{BOOKS_PATH}/{id}"), &[])
+            .await
+            .map_err(|error| anyhow::anyhow!("书目不存在: {error}"));
     }
+    let Some(isbn) = isbn else {
+        bail!("需要 id 或 isbn");
+    };
+    let value = server
+        .get(BOOKS_PATH, &[("q", isbn), ("limit", "100")])
+        .await?;
+    let books = value
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    books
+        .into_iter()
+        .map(|item| item.get("book").cloned().unwrap_or(item))
+        .find(|book| book.get("isbn13").and_then(Value::as_str) == Some(isbn))
+        .ok_or_else(|| anyhow::anyhow!("书目不存在"))
 }
 
 async fn create_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
@@ -181,17 +190,37 @@ async fn create_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> 
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_COPIES)
         .clamp(1, MAX_COPIES);
-    let outcome = server.catalog.create_from_isbn(isbn).await?;
-    let created = outcome.created();
-    let mut book = outcome.book().clone();
+    let response = server
+        .post(
+            "/api/v1/books/from-isbn",
+            json!({"isbn": isbn, "add_copy": false}),
+        )
+        .await?;
+    let created = response
+        .get("created")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mut book = response
+        .get("book")
+        .cloned()
+        .ok_or_else(|| anyhow::anyhow!("采编响应缺少 book"))?;
+    let mut copies_added = 0;
     if created {
+        let id = book
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| anyhow::anyhow!("采编响应缺少 book.id"))?;
         for _ in 1..copies {
-            book = server.catalog.add_copy(&book.id).await?;
+            book = server
+                .post(&format!("{BOOKS_PATH}/{id}/copies"), json!({}))
+                .await?;
+            copies_added += 1;
         }
     }
     Ok(json!({
         "created": created,
-        "copies_added": if created { copies } else { 0 },
+        "copies_added": copies_added,
         "book": book
     }))
 }
@@ -206,13 +235,11 @@ async fn add_copies(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_COPIES)
         .clamp(1, MAX_COPIES);
-    let mut book: Book = server
-        .repository
-        .find_by_id(id)
-        .await?
-        .ok_or_else(|| anyhow::anyhow!("书目不存在"))?;
+    let mut book = Value::Null;
     for _ in 0..count {
-        book = server.catalog.add_copy(id).await?;
+        book = server
+            .post(&format!("{BOOKS_PATH}/{id}/copies"), json!({}))
+            .await?;
     }
     Ok(json!({"copies_added": count, "book": book}))
 }
@@ -222,30 +249,18 @@ async fn update_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> 
         .get("id")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow::anyhow!("缺少 id"))?;
-    let update = BookUpdate {
-        title: args
-            .get("title")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        subtitle: nullable_string(args, "subtitle"),
-        authors: string_array(args, "authors"),
-        publisher: nullable_string(args, "publisher"),
-        published_year: nullable_i32(args, "published_year"),
-        pages: nullable_i32(args, "pages"),
-        price: nullable_string(args, "price"),
-        summary: nullable_string(args, "summary"),
-        tags: string_array(args, "tags"),
-    };
-    let book = server.catalog.update_book(id, update).await?;
-    Ok(json!(book))
-}
-
-fn string_array(args: &Value, key: &str) -> Option<Vec<String>> {
-    args.get(key).and_then(Value::as_array).map(|items| {
-        items
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect()
-    })
+    let mut body = Map::new();
+    for key in ["title", "subtitle", "authors", "publisher"] {
+        if let Some(value) = args.get(key) {
+            body.insert(key.to_string(), value.clone());
+        }
+    }
+    for key in ["published_year", "pages", "price", "summary", "tags"] {
+        if let Some(value) = args.get(key) {
+            body.insert(key.to_string(), value.clone());
+        }
+    }
+    server
+        .patch(&format!("{BOOKS_PATH}/{id}"), Value::Object(body))
+        .await
 }
