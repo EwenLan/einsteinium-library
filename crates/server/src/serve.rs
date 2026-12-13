@@ -19,7 +19,7 @@ use elib_db::{
 use elib_infra::{
     CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock,
 };
-use elib_jobs::JobService;
+use elib_jobs::{ImmediateGate, JobService};
 use elib_runtime::AgentPlatform;
 
 use crate::config::Config;
@@ -30,6 +30,9 @@ use crate::{
 
 pub(crate) async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
     let config = Config::load(&resolve_config_path(&args.config))?;
+    let _instance_lock =
+        crate::lock::InstanceLock::acquire(&config.data.dir).context("获取单实例锁失败")?;
+    tracing::info!(path = %_instance_lock.path().display(), "已获取单实例锁");
     let db = open_db(&config).await?;
     let (direct_client, proxied_client) = build_clients(&config)?;
     log_proxy(&config);
@@ -214,6 +217,7 @@ fn build_state(
         covers: services.covers,
         jobs,
         commands: services.commands,
+        immediate_gate: Arc::new(ImmediateGate::new(config.runtime.immediate_max_inflight)),
         version: env!("CARGO_PKG_VERSION"),
         lan_url: mobile_url,
         https_enabled: tls.https_enabled,

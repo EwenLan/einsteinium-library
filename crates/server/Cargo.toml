@@ -20,6 +20,7 @@ elib-runtime.workspace = true
 elib-agents.workspace = true
 
 anyhow.workspace = true
+fs2.workspace = true
 axum.workspace = true
 axum-server.workspace = true
 chrono.workspace = true

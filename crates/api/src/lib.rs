@@ -10,7 +10,7 @@ use elib_app::{
     AuthService, CatalogService, CoverFetcher, ImmediateCommands, LoanService, MetadataService,
     ReservationService,
 };
-use elib_jobs::JobService;
+use elib_jobs::{ImmediateGate, JobService};
 
 mod auth;
 mod books;
@@ -34,6 +34,7 @@ pub struct ApiState {
     pub covers: Arc<dyn CoverFetcher>,
     pub jobs: Arc<dyn JobService>,
     pub commands: Arc<dyn ImmediateCommands>,
+    pub immediate_gate: Arc<ImmediateGate>,
     pub version: &'static str,
     pub lan_url: String,
     pub https_enabled: bool,

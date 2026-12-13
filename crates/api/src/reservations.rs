@@ -10,7 +10,9 @@ use elib_domain::{Reservation, ReservationStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CanManageLoans;
-use crate::commands::{command_error, command_outcome, idempotency_key, request_hash};
+use crate::commands::{
+    acquire_immediate, command_error, command_outcome, idempotency_key, request_hash,
+};
 use crate::{ApiError, ApiState};
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +53,7 @@ pub async fn reserve(
     headers: HeaderMap,
     Json(request): Json<ReserveRequest>,
 ) -> Result<(StatusCode, Json<ReservationResponse>), ApiError> {
+    let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("reserve", &request);
     let outcome = state
@@ -77,6 +80,7 @@ pub async fn release(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
+    let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("release", &id);
     let outcome = state

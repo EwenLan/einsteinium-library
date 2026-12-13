@@ -4,6 +4,7 @@ mod config;
 mod console;
 mod embed;
 mod firewall;
+mod lock;
 mod net;
 mod serve;
 mod setup;
@@ -228,6 +229,8 @@ fn build_auth_service(db: &Database) -> Arc<AuthService> {
 
 async fn admin(args: AdminArgs) -> anyhow::Result<()> {
     let config = Config::load(&resolve_config_path(&args.config))?;
+    let _instance_lock = lock::InstanceLock::acquire(&config.data.dir)
+        .context("获取单实例锁失败；请先停止 elib-server serve")?;
     let db = open_db(&config).await?;
     let auth = build_auth_service(&db);
 

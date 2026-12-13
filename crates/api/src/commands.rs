@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use axum::http::{HeaderMap, StatusCode};
 use elib_app::{CommandError, CommandOutcome};
 use sha2::{Digest, Sha256};
+use tokio::sync::OwnedSemaphorePermit;
 
-use crate::ApiError;
+use crate::{ApiError, ApiState};
 
 const IDEMPOTENCY_HEADER: &str = "idempotency-key";
 const MAX_IDEMPOTENCY_KEY_LEN: usize = 128;
@@ -39,6 +42,19 @@ pub(crate) fn request_hash<T: serde::Serialize>(endpoint: &str, payload: &T) -> 
     hasher.update([0]);
     hasher.update(body.as_bytes());
     format!("{:x}", hasher.finalize())
+}
+
+pub(crate) async fn acquire_immediate(
+    state: &Arc<ApiState>,
+) -> Result<OwnedSemaphorePermit, ApiError> {
+    state.immediate_gate.acquire().await.map_err(|_| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "COMMAND_BUSY",
+            "系统繁忙",
+            "当前借还/保留请求过多，请稍后重试",
+        )
+    })
 }
 
 pub(crate) fn command_outcome<T>(outcome: CommandOutcome<T>) -> T {

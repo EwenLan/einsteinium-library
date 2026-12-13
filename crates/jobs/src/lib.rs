@@ -4,6 +4,7 @@
 
 mod agent;
 mod descriptor;
+mod gate;
 mod job;
 mod registry;
 mod service;
@@ -13,6 +14,7 @@ pub use descriptor::{
     AgentDescriptor, DescriptorError, ExecutionClass, ExecutionMode, JobPriority, TransitionRule,
     validate_descriptor,
 };
+pub use gate::{GateError, ImmediateGate};
 pub use job::{JobErrorView, JobEvent, JobProgress, JobState, JobView};
 pub use registry::{AgentRegistry, RegistryError};
 pub use service::{JobClientError, JobService, JobSubmission, JobSubscription};

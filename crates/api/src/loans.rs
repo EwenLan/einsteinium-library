@@ -10,7 +10,9 @@ use elib_domain::{Loan, LoanStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CanManageLoans;
-use crate::commands::{command_error, command_outcome, idempotency_key, request_hash};
+use crate::commands::{
+    acquire_immediate, command_error, command_outcome, idempotency_key, request_hash,
+};
 use crate::{ApiError, ApiState};
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +55,7 @@ pub async fn borrow(
     headers: HeaderMap,
     Json(request): Json<BorrowRequest>,
 ) -> Result<(StatusCode, Json<LoanResponse>), ApiError> {
+    let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("borrow", &request);
     let outcome = state
@@ -76,6 +79,7 @@ pub async fn return_loan(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<LoanResponse>, ApiError> {
+    let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("return", &id);
     let outcome = state
