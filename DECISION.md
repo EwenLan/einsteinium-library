@@ -59,6 +59,7 @@
 | ADR-056 | SQLite 访问集中到 elib-db，其他 crate 禁止 sqlx | Accepted |
 | ADR-057 | 统一 Agent 抽象，Immediate/Durable 两种执行模式 | Proposed |
 | ADR-058 | 数据库是平台持有的 DbService actor，不是逐条 SQL 的 Job | Accepted |
+| ADR-059 | Job 状态用 SSE 主动推送，MCP 转 progress notification | Proposed |
 
 ---
 
@@ -971,3 +972,21 @@
   - 每条 SQL 一个 Job：事务/延迟/死锁不可接受；
   - 各 Agent 直连 pool：违反统一数据库边界；
   - 独立 DB 进程：如果确实需要跨进程，另立 IPC 方案；本期不做。
+---
+
+## ADR-059 Job 状态用 SSE 主动推送，MCP 转 progress notification
+
+- **状态**：Proposed
+- **日期**：2026-12-13
+- **背景**：固定间隔轮询 job 状态会增加 API 负载和状态延迟；WebSocket 对单向状态流过重；MCP 工具调用也不应让 Harness 反复轮询。
+- **决策**：
+  - 新增 `GET /api/v1/jobs/{id}/events` SSE；
+  - 状态转移与 `job_events` 在同一 SQLite 事务写入，提交后发布到进程内 `JobEventHub`；
+  - SSE 支持 `Last-Event-ID` 重放、心跳、终态关闭、慢客户端 resync；
+  - `elib mcp` 通过本地 HTTP SSE 等待 job，转成 MCP `notifications/progress`，终态返回 tool result；
+  - 首版每 Job 一条流；后续可加聚合事件流。
+- **后果**：
+  - 客户端不再轮询 Job；状态延迟从轮询间隔降到事件延迟；
+  - 需要 SSE 连接数限制、代理缓冲配置、事件保留与重放、慢消费者处理；
+  - 作业可见性必须按用户/标签校验，不能只凭 job_id。
+- **被否方案**：固定轮询（延迟/负载）；WebSocket（首版过重）；MCP 长轮询（仍是请求循环）。

@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 13:35（Asia/Shanghai）
+> 最后更新：2026-12-13 13:50（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -213,6 +213,12 @@
 - 评估 8 条确认：长任务范围、MCP 代理、编译期注册、固定线程、outbox、轮询、503 基本可接受；第 3 条“elib-db 逐条 SQL 走 Agent/Job”判定有严重隐患，改为平台持有 `DbService` actor（生命周期 FSM，不是逐条 SQL Job）。
 - 新增 ADR-058；`docs/AGENT_PLATFORM_DESIGN.md` 第 16 节记录风险、DbService 形态、MCP 代理、线程/轮询/503 注意事项；`TASKS.md` M11-10 增加 DbService actor。
 - 关键风险：事务跨 Job 不可原子、读请求排队、嵌套调度/死锁、状态与业务写入无法同事务；MCP 独立直连 DB 会形成第二平台。
+
+### 2.25 第二十五段：Job 状态 SSE 主动推送（2026-12-13）
+
+- 用户确认：接受 DbService actor、MCP 作为 elib serve 本地 HTTP 客户端、固定线程允许配置覆盖；询问不轮询的主动方式。
+- 新增 `docs/AGENT_PLATFORM_DESIGN.md` 第 17 节：Job SSE（`GET /jobs/{id}/events`）、`job_events` 事务写入、Last-Event-ID 重放、心跳、终态关闭、慢客户端 resync；MCP 将 SSE 转 `notifications/progress`，不轮询。
+- 新增 ADR-059（Proposed）、TASKS M11-11；未实现代码。
 
 ## 3. 需求结论（已确认）
 

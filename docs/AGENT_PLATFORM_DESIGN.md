@@ -608,3 +608,117 @@ elib mcp    ── stdio protocol adapter only
 - **至少一次**：effect 可能重复，必须给每个 effect 生成稳定幂等键；文件导出使用唯一输出名；Provider 查询可重复但无副作用。
 - **轮询**：固定 250ms 会放大 API 负载；实现 `wait_seconds` 长轮询或 SSE；前端按指数退避。
 - **503**：只针对 Durable 队列；Immediate 不应被 Job 队列满影响；`Retry-After` 建议 5–30s，并暴露队列指标。
+
+## 17. Job 状态主动推送（SSE，不轮询）
+
+### 17.1 选型：SSE 而不是 WebSocket
+
+推荐 **Server-Sent Events（SSE）** 作为 Job 状态的主动推送通道：
+
+- 服务端到客户端的单向事件流足够；取消/提交仍走普通 POST；
+- 浏览器原生 `EventSource` 自动重连、自动带 `Last-Event-ID`；
+- 复用现有 Cookie 会话/HTTPS/同源，不需要新增协议握手；
+- 比 WebSocket 简单，代理/HTTP/2 兼容性好，故障面小；
+- 只有未来需要双向高频交互（如协同编辑）再引入 WebSocket。
+
+### 17.2 API
+
+```text
+POST /api/v1/jobs/{kind}            -> 202 {job_id, events_url}
+GET  /api/v1/jobs/{id}              -> 当前快照（断线兜底）
+GET  /api/v1/jobs/{id}/events       -> SSE 事件流
+POST /api/v1/jobs/{id}/cancel       -> 取消
+```
+
+SSE 事件：
+
+```text
+id: 42
+event: job
+data: {"job_id":"...","seq":42,"state":"Running","progress":{"current":120,"total":500},"result":null,"error":null}
+
+id: 43
+event: job
+data: {"job_id":"...","seq":43,"state":"Succeeded","progress":{"current":500,"total":500},"result":{"download_url":"..."},"error":null}
+```
+
+- 终态事件后服务端关闭连接；
+- 每条事件带单调递增 `seq`；
+- `Last-Event-ID` 用于断线重放；
+- 初始连接先补发 `seq` 之后的持久化事件，再订阅实时事件；
+- 无持久化事件时先发一条当前快照事件。
+
+### 17.3 事件产生与持久化
+
+- 在 `jobs` 状态转移的同一 SQLite 事务里写 `job_events`；
+- 事务提交后再发布到进程内 `JobEventHub`；
+- 若进程在“提交后、发布前”崩溃，客户端重连时从 `job_events` 重放；
+- 事件不依赖内存广播作为事实源，内存 hub 只是低延迟通知；
+- `job_events` 按保留期清理（例如 7 天），终态 job 仍可从 `jobs` 快照恢复。
+
+### 17.4 EventHub
+
+```rust
+pub struct JobEventHub {
+    sender: tokio::sync::broadcast::Sender<JobEvent>,
+}
+
+pub struct JobEvent {
+    pub job_id: JobId,
+    pub seq: u64,
+    pub state: JobState,
+    pub progress: Option<Progress>,
+    pub result: Option<serde_json::Value>,
+    pub error: Option<JobErrorView>,
+    pub occurred_at: DateTime<Utc>,
+}
+```
+
+- 广播容量固定（例如 1024）；
+- 慢客户端使用 `RecvError::Lagged` 时，服务端发送 `event: resync`，客户端立即 GET 快照并重连；
+- 不允许 SSE 消费者阻塞 Worker；事件只做 clone 后 `try_send`/broadcast。
+
+### 17.5 SSE 实现约束
+
+- `Content-Type: text/event-stream`
+- `Cache-Control: no-cache`
+- `X-Accel-Buffering: no`（防 nginx 缓冲）
+- 每 15 秒 `: keepalive`
+- 单连接有最大生命周期（例如 30 分钟），到期客户端自动重连
+- 每用户/每 IP 限制并发 SSE 连接数
+- 终态后关闭；客户端不得无限保持死连接
+- 认证复用 Cookie；作业可见性按创建者/权限标签校验
+- MCP 内部客户端使用 Bearer service token，不复用用户 Cookie
+
+### 17.6 MCP 不轮询
+
+`elib mcp` 是本地 HTTP 客户端，不直接运行平台：
+
+1. 调用 `POST /jobs/...` 获取 `job_id`；
+2. 打开 `GET /jobs/{id}/events` SSE；
+3. 把事件转换成 MCP `notifications/progress`（若客户端提供 `progressToken`）；
+4. 终态时返回正常 MCP tool result；
+5. 客户端取消时调用 `POST /jobs/{id}/cancel`；
+6. MCP 工具调用设置最大等待时间（例如 5 分钟），超时返回 `job_id` + `timed_out`，而不是无限挂起。
+
+如果 MCP 客户端不支持 progress notification，仍然可以等待终态事件；**不需要轮询**。
+
+### 17.7 前端
+
+- 提交 Job 后用 `EventSource` 连接 `events_url`；
+- 事件按 `seq` 幂等应用，重复/乱序事件丢弃；
+- `onerror` 不立即轮询：先 GET 快照，再按退避重连 SSE；
+- 组件卸载/页面关闭时关闭 EventSource；
+- Job 终态后关闭；
+- 对多 Job 页面，可后续增加 `GET /api/v1/events` 聚合流，首版先每 Job 一条流。
+
+### 17.8 测试
+
+- 提交后只靠 SSE 收到 Running → Succeeded，不产生轮询请求；
+- SSE 断线后 `Last-Event-ID` 重放不丢事件；
+- 重复事件被客户端按 seq 去重；
+- 慢客户端 Lagged 触发 resync，不阻塞 Worker；
+- 事务回滚不产生事件；
+- 进程崩溃后事件可从 `job_events` 重放；
+- MCP 收到 progress notification 并最终返回 tool result；
+- SSE 连接在终态后关闭；心跳可观测。
