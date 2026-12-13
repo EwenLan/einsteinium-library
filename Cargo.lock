@@ -714,6 +714,7 @@ dependencies = [
  "async-trait",
  "elib-app",
  "elib-jobs",
+ "serde",
  "serde_json",
 ]
 
