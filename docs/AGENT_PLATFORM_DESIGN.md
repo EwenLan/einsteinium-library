@@ -397,6 +397,7 @@ struct JobScheduler {
   cancel(job_id)
   ```
 - MCP 作为 `elib mcp`，只调用同一 `AgentPlatformHandle` 或 `elib serve` 的本地 API；
+- 当前 `elib-mcp` 已改为本地 HTTP 客户端，使用 `Authorization: Bearer <ELIB_MCP_TOKEN>`；不再打开 SQLite/启动 Worker。
 - **不允许** MCP 自己启动 Worker/连接池写数据库；
 - 若 MCP 是独立进程，推荐让它代理到 `elib serve`，而不是再建一个平台。
 

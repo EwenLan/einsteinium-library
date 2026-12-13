@@ -2,7 +2,7 @@
 
 面向小型工作室的自托管图书馆借阅管理系统，目标规模约 5 万册。Rust 后端在管理员 Mac 上单机运行，React + Ant Design 提供桌面管理端，手机浏览器通过局域网扫码完成采编、查询与借还；数据存 SQLite。
 
-> **当前状态（2026-12-13）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路；新增**内存 Agent 平台 + 异步导出 Job + SSE 状态推送**；借出/归还/保留/释放已包装成 **Immediate Agent**，并加 **SQLite 同事务命令幂等**；启动时持有 `data/elib.lock` 单实例锁，Immediate 写有并发闸门；tokio worker/blocking 线程数与 Excel blocking 池均按配置固定。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
+> **当前状态（2026-12-13）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路；新增**内存 Agent 平台 + 异步导出 Job + SSE 状态推送**；借出/归还/保留/释放已包装成 **Immediate Agent**，并加 **SQLite 同事务命令幂等**；启动时持有 `data/elib.lock` 单实例锁，Immediate 写有并发闸门；tokio worker/blocking 线程数与 Excel blocking 池均按配置固定；MCP 已改为 `elib serve` 本地 HTTP 客户端（Bearer 服务令牌）。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
 
 ## 快速开始
 

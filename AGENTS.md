@@ -37,7 +37,7 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 - 已实现：Cargo workspace（domain/app/infra/db/jobs/runtime/agents/api/server/mcp）、启动目录 `config.toml`、Provider 链、SQLite 迁移、ISBN 校验（含附加码/附加二维码过滤）、书目查询/录入、Argon2id、会话/CSRF、**多权限标签**（admin/librarian/book_manager/reader 可组合，admin 仅账号管理）、账号创建/编辑/重置密码/软删除/标签编辑、馆藏计数、扫码采编、重复 ISBN 确认、增/减馆藏二次确认、下架、借出/归还/保留/释放、书目类型标签与按标签搜索、图书馆员编辑书目元数据、Excel 全量导出、桌面 3 秒实时动态、登录页/顶栏手机端二维码、MCP 书目工具 + Harness SKILL、HTTPS 自签 CA。
 - **尚未实现**：副本/馆藏码/位置（目前用书目计数表达多册）、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、书目/流通列表仍为 3 秒轮询（导出 Job 已用 SSE）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
 - **数据库边界**：所有 SQLite 打开、迁移、连接池与 SQL 仓库都在 `elib-db`；`elib-server`/`elib-mcp`/`elib-api`/`elib-infra` 不再直接依赖 `sqlx` 或创建 `SqlitePool`。
-- **运行时演进方向**：单程序 `elib`（serve/mcp/admin）、固定线程与 Worker、内存 JobScheduler、Immediate/Durable Agent + FSM；设计见 `docs/RUNTIME_ARCHITECTURE.md` 与 `docs/AGENT_PLATFORM_DESIGN.md`；当前已有内存 Agent 平台与异步导出 Job/SSE；借还保留已接入 Immediate Agent（统一 AgentPlatform）、SQLite 同事务命令幂等与 Immediate 闸门；启动持有 `data/elib.lock`；完整迁移按 `TASKS.md` M11 执行。
+- **运行时演进方向**：单程序 `elib`（serve/mcp/admin）、固定线程与 Worker、内存 JobScheduler、Immediate/Durable Agent + FSM；设计见 `docs/RUNTIME_ARCHITECTURE.md` 与 `docs/AGENT_PLATFORM_DESIGN.md`；当前已有内存 Agent 平台与异步导出 Job/SSE；借还保留已接入 Immediate Agent（统一 AgentPlatform）、SQLite 同事务命令幂等与 Immediate 闸门；启动持有 `data/elib.lock`；MCP 已改为 `elib serve` 本地 HTTP 客户端（Bearer 服务令牌），完整迁移按 `TASKS.md` M11 执行。
 - 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（Windows 发行打包）、`pnpm package:unix`（macOS/Linux 发行打包）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`。其余命令是目标契约，随 M1+ 落地。
 - 严禁在 README、HANDOFF 或提交信息中把未实现功能描述为已可用。
 
@@ -110,7 +110,7 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 | 备份数据库 | `./scripts/backup.sh` |
 | 生产构建 | `pnpm build` |
 | 编译 MCP | `cargo build -p elib-mcp` |
-| 运行 MCP | `target/debug/elib-mcp --config config.toml` |
+| 运行 MCP | `ELIB_MCP_TOKEN=<token> target/debug/elib-mcp --config config.toml` |
 
 默认端口：后端只监听**一个**端口——HTTPS 时 `8443`（管理端 `/`、手机端 `/m/`、证书页 `/setup`、API 同源），关闭 HTTPS 时 `8787`；管理端 dev `5173`；手机端 dev `5174`。开发时 Vite 代理 `/api` 到 `8787`。
 

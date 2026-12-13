@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 19:10（Asia/Shanghai）
+> 最后更新：2026-12-14 00:10（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -333,6 +333,14 @@
 - 启动日志打印 effective 线程数；不再使用默认 `#[tokio::main]`；
 - blocking 预创建池仍独立存在，Excel 导出走固定 8 线程；
 - TASKS M11-02 标记 DONE；78 个 Rust 测试通过。
+
+### 2.42 第四十二段：MCP 改为本地 HTTP 客户端（2026-12-14）
+
+- `elib-mcp` 移除 sqlx/DB/Provider 依赖，只保留 stdio JSON-RPC + reqwest；
+- 工具通过 `elib serve` API 执行：搜索、按 ID/ISBN 查询、ISBN 采编、增藏、编辑、标签；
+- 服务端新增 `[mcp].token` / `ELIB_MCP_TOKEN` 的 Bearer 服务认证；MCP 以 librarian 服务 principal 访问，不能账号/借还；
+- 新增 `GET /api/v1/books/{id}` 供 MCP 按 ID 查询；
+- 本地实测 MCP initialize/tools/list/search/get/list_tags 正常；78 个 Rust 测试通过。
 
 ## 3. 需求结论（已确认）
 
