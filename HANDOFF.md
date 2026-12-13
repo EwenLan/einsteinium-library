@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 18:40（Asia/Shanghai）
+> 最后更新：2026-12-13 18:55（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -313,6 +313,19 @@
 - Immediate 命令走 `write_transaction_with_priority(Immediate)`；普通写默认 Durable；
 - 新增优先级测试：Immediate waiter 越过 Durable waiter；
 - 76 个 Rust 测试通过；旧 Repository 直连 pool 的写路径仍待迁移。
+
+### 2.39 第三十九段：Linux 服务器 HTTP/2 Origin 修复（2026-12-13）
+
+- 复现：Linux 192.168.1.25 上 HTTP/2 请求没有 Host 头，`validate_origin` 只读 `Host`，导致 PATCH 用户返回 403“跨站请求被拒绝”。
+- 修复：增加 `:authority`/`X-Forwarded-Host` 回退；Host 缺失时只放行回环、私有 IP、`.local` 等局域网来源，CSRF token 仍是主防线。
+- 远程验证：`PATCH /api/v1/users/{id}` 带 `Origin: https://192.168.1.25:8443` 返回 200；服务在 `setsid` 下运行。
+- 本地 78 个 Rust 测试通过。
+
+### 2.40 第四十段：blocking 线程池预创建（2026-12-13）
+
+- `BlockingPool` 启动时固定创建 `blocking_threads` 个 OS 线程；
+- ExportAgent 的 Excel 生成改走 blocking 池；`catch_unwind` 保证单任务 panic 不杀线程；
+- 当前 `worker_threads` RuntimeBuilder 仍未接；下一步补。
 
 ## 3. 需求结论（已确认）
 
