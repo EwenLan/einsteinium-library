@@ -23,9 +23,11 @@ import {
   canExport as tagsCanExport,
   canManageLoans as tagsCanManageLoans,
   createBookFromIsbn,
-  downloadBooksExport,
+  downloadJobArtifact,
   listBooks,
   listTags,
+  submitExportJob,
+  subscribeJob,
   releaseReservation,
   removeBookCopy,
   reserveBook,
@@ -35,6 +37,7 @@ import {
   type BookListItem,
   type BookRecord,
   type BookUpdate,
+  type JobUpdate,
   type UserRole,
 } from "@elib/api-client";
 
@@ -265,21 +268,55 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     setExporting(true);
     setError(null);
     try {
-      const blob = await downloadBooksExport();
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "elib-books.xlsx";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      URL.revokeObjectURL(url);
+      const job = await submitExportJob();
+      await waitForExport(job.events_url, job.download_url);
       setNotice("已导出全部馆藏书目 Excel");
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "导出失败");
     } finally {
       setExporting(false);
     }
+  }
+
+  async function waitForExport(eventsUrl: string, downloadUrl: string) {
+    await new Promise<void>((resolve, reject) => {
+      const source = subscribeJob(eventsUrl, (update: JobUpdate) => {
+        if (update.state === "running") {
+          const progress = update.progress;
+          setNotice(
+            progress
+              ? `正在生成 Excel（${progress.current}/${progress.total}）…`
+              : "正在生成 Excel…",
+          );
+          return;
+        }
+        if (update.state === "succeeded") {
+          source.close();
+          void saveExport(downloadUrl).then(resolve).catch(reject);
+          return;
+        }
+        if (update.state === "failed" || update.state === "cancelled") {
+          source.close();
+          reject(new Error(update.error?.message ?? "导出任务已终止"));
+        }
+      });
+      source.onerror = () => {
+        source.close();
+        reject(new Error("导出事件连接中断，请重试"));
+      };
+    });
+  }
+
+  async function saveExport(downloadUrl: string) {
+    const blob = await downloadJobArtifact(downloadUrl);
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "elib-books.xlsx";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
   }
 
   async function handleCreateByIsbn() {

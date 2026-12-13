@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::Context;
 use axum::Router;
 use axum_server::tls_rustls::RustlsConfig;
+use elib_agents::build_agents;
 use elib_api::ApiState;
 use elib_app::{
     AuthService, CatalogService, CoverFetcher, LoanService, MetadataCache, MetadataProvider,
@@ -18,6 +19,8 @@ use elib_db::{
 use elib_infra::{
     CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock,
 };
+use elib_jobs::JobService;
+use elib_runtime::AgentPlatform;
 
 use crate::config::Config;
 use crate::{
@@ -32,6 +35,7 @@ pub(crate) async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow:
     log_proxy(&config);
     let providers = build_providers(&config, &direct_client, &proxied_client)?;
     let services = build_services(&config, &db, providers, direct_client, &proxied_client).await?;
+    let jobs = build_jobs(&config, services.catalog.clone()).await?;
     let bootstrapped = services.bootstrapped;
     let tls = certgen::prepare(&config)?;
     log_tls(&config, &tls);
@@ -39,7 +43,7 @@ pub(crate) async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow:
     let https_enabled = tls.https_enabled;
     let web_port = firewall::web_port(&config, https_enabled);
     banner::log_firewall_outcome(firewall::ensure(&config, https_enabled));
-    let state = build_state(&config, services, &tls, web_port);
+    let state = build_state(&config, services, jobs, &tls, web_port);
     let app = build_router(&config, state);
     let tls_config = load_tls_config(&config, https_enabled).await?;
     let listeners = bind_listeners(&config, web_port)?;
@@ -169,9 +173,27 @@ fn log_tls(config: &Config, tls: &certgen::TlsOutcome) {
     }
 }
 
+async fn build_jobs(
+    config: &Config,
+    catalog: Arc<elib_app::CatalogService>,
+) -> anyhow::Result<Arc<dyn JobService>> {
+    let agents = build_agents(catalog);
+    let platform = AgentPlatform::start(config.runtime.clone(), agents)
+        .await
+        .context("启动 Agent 平台失败")?;
+    tracing::info!(
+        immediate = config.runtime.immediate_workers,
+        batch = config.runtime.batch_workers,
+        maintenance = config.runtime.maintenance_workers,
+        "Agent 平台已启动（内存 JobScheduler）"
+    );
+    Ok(platform as Arc<dyn JobService>)
+}
+
 fn build_state(
     config: &Config,
     services: RuntimeServices,
+    jobs: Arc<dyn JobService>,
     tls: &certgen::TlsOutcome,
     web_port: u16,
 ) -> Arc<ApiState> {
@@ -184,6 +206,7 @@ fn build_state(
         loans: services.loans,
         reservations: services.reservations,
         covers: services.covers,
+        jobs,
         version: env!("CARGO_PKG_VERSION"),
         lan_url: mobile_url,
         https_enabled: tls.https_enabled,

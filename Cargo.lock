@@ -143,6 +143,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-stream"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b5a71a6f37880a80d1d7f19efd781e4b5de42c88f0722cc13bcb6cc2cfe8476"
+dependencies = [
+ "async-stream-impl",
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
+name = "async-stream-impl"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c7c24de15d275a1ecfd47a380fb4d5ec9bfe0933f309ed5e705b775596a3574d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "async-trait"
 version = "0.1.92"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -686,16 +708,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "elib-agents"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "elib-app",
+ "elib-jobs",
+ "serde_json",
+]
+
+[[package]]
 name = "elib-api"
 version = "0.1.0"
 dependencies = [
+ "async-stream",
  "async-trait",
  "axum",
  "elib-app",
  "elib-domain",
+ "elib-jobs",
  "serde",
  "serde_json",
  "thiserror",
+ "tokio",
  "tracing",
 ]
 
@@ -757,6 +792,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "elib-jobs"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "elib-mcp"
 version = "0.1.0"
 dependencies = [
@@ -777,6 +824,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "elib-runtime"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "elib-jobs",
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "elib-server"
 version = "0.1.0"
 dependencies = [
@@ -785,11 +847,14 @@ dependencies = [
  "axum-server",
  "chrono",
  "clap",
+ "elib-agents",
  "elib-api",
  "elib-app",
  "elib-db",
  "elib-domain",
  "elib-infra",
+ "elib-jobs",
+ "elib-runtime",
  "local-ip-address",
  "rcgen",
  "reqwest",

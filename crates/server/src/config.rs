@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use elib_runtime::RuntimeConfig;
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -11,6 +12,8 @@ pub struct Config {
     pub web: WebConfig,
     #[serde(default)]
     pub tls: TlsConfig,
+    #[serde(default)]
+    pub runtime: RuntimeConfig,
 }
 
 #[derive(Debug, Deserialize)]

@@ -360,6 +360,61 @@ export function updateBook(id: string, input: BookUpdate): Promise<BookRecord> {
   });
 }
 
+
+export interface JobSubmitted {
+  job_id: string;
+  events_url: string;
+  download_url: string;
+}
+
+export interface JobProgress {
+  current: number;
+  total: number;
+}
+
+export interface JobUpdate {
+  state: "queued" | "running" | "succeeded" | "failed" | "cancelled";
+  progress: JobProgress | null;
+  result: Record<string, unknown> | null;
+  error: { code: string; message: string } | null;
+}
+
+export function submitExportJob(): Promise<JobSubmitted> {
+  return request<JobSubmitted>("/api/v1/jobs/export", jsonBody({}));
+}
+
+export function subscribeJob(
+  eventsUrl: string,
+  onUpdate: (update: JobUpdate) => void,
+): EventSource {
+  const source = new EventSource(eventsUrl);
+  const handle = (event: MessageEvent<string>) => {
+    try {
+      onUpdate(JSON.parse(event.data) as JobUpdate);
+    } catch {
+      // 忽略无法解析的事件；SSE 会在服务端重发快照时自愈。
+    }
+  };
+  source.addEventListener("snapshot", handle as EventListener);
+  source.addEventListener("job", handle as EventListener);
+  return source;
+}
+
+export async function downloadJobArtifact(url: string): Promise<Blob> {
+  const response = await fetch(url, { headers: { Accept: "*/*" } });
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const body = (await response.json()) as ProblemDetails;
+      detail = body.detail ?? body.title ?? detail;
+    } catch {
+      // ignore non-JSON
+    }
+    throw new ApiError(response.status, "JOB_DOWNLOAD_FAILED", detail);
+  }
+  return response.blob();
+}
+
 export async function downloadBooksExport(): Promise<Blob> {
   const response = await fetch("/api/v1/books/export.xlsx");
   if (!response.ok) {

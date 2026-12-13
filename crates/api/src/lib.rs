@@ -9,11 +9,13 @@ use axum::{
 use elib_app::{
     AuthService, CatalogService, CoverFetcher, LoanService, MetadataService, ReservationService,
 };
+use elib_jobs::JobService;
 
 mod auth;
 mod books;
 mod errors;
 mod health;
+mod jobs;
 mod loans;
 mod reservations;
 mod users;
@@ -28,6 +30,7 @@ pub struct ApiState {
     pub loans: Arc<LoanService>,
     pub reservations: Arc<ReservationService>,
     pub covers: Arc<dyn CoverFetcher>,
+    pub jobs: Arc<dyn JobService>,
     pub version: &'static str,
     pub lan_url: String,
     pub https_enabled: bool,
@@ -53,6 +56,10 @@ pub fn router(state: Arc<ApiState>) -> Router {
         .route("/api/v1/metadata/isbn/{isbn}", get(books::get_book))
         .route("/api/v1/books", get(books::list_books))
         .route("/api/v1/books/export.xlsx", get(books::export_books))
+        .route("/api/v1/jobs/export", post(jobs::submit_export))
+        .route("/api/v1/jobs/{id}", get(jobs::get_job))
+        .route("/api/v1/jobs/{id}/events", get(jobs::events))
+        .route("/api/v1/jobs/{id}/download", get(jobs::download))
         .route(
             "/api/v1/books/from-isbn",
             post(books::create_book_from_isbn),
