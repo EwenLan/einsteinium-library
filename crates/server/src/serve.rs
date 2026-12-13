@@ -9,12 +9,12 @@ use axum_server::tls_rustls::RustlsConfig;
 use elib_agents::build_agents;
 use elib_api::ApiState;
 use elib_app::{
-    AuthService, CatalogService, CoverFetcher, LoanService, MetadataCache, MetadataProvider,
-    MetadataService, ReservationService,
+    AuthService, CatalogService, CoverFetcher, ImmediateCommands, LoanService, MetadataCache,
+    MetadataProvider, MetadataService, ReservationService,
 };
 use elib_db::{
-    Database, SqliteBookRepository, SqliteLoanRepository, SqliteMetadataCache,
-    SqliteReservationRepository,
+    Database, SqliteBookRepository, SqliteImmediateCommands, SqliteLoanRepository,
+    SqliteMetadataCache, SqliteReservationRepository,
 };
 use elib_infra::{
     CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock,
@@ -116,6 +116,7 @@ struct RuntimeServices {
     reservations: Arc<ReservationService>,
     covers: Arc<dyn CoverFetcher>,
     auth: Arc<AuthService>,
+    commands: Arc<dyn ImmediateCommands>,
     bootstrapped: bool,
 }
 
@@ -152,6 +153,10 @@ async fn build_services(
         Arc::new(SystemClock),
     ));
     let auth = build_auth_service(db);
+    let commands: Arc<dyn ImmediateCommands> = Arc::new(SqliteImmediateCommands::new(
+        db.clone(),
+        Arc::new(SystemClock),
+    ));
     let bootstrapped = embed::bootstrap_admin_if_needed(&auth).await?;
     Ok(RuntimeServices {
         metadata,
@@ -160,6 +165,7 @@ async fn build_services(
         reservations,
         covers,
         auth,
+        commands,
         bootstrapped,
     })
 }
@@ -207,6 +213,7 @@ fn build_state(
         reservations: services.reservations,
         covers: services.covers,
         jobs,
+        commands: services.commands,
         version: env!("CARGO_PKG_VERSION"),
         lan_url: mobile_url,
         https_enabled: tls.https_enabled,

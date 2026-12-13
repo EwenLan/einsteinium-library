@@ -9,6 +9,7 @@ use thiserror::Error;
 
 pub mod auth;
 pub mod catalog;
+pub mod commands;
 pub mod export;
 pub mod loan;
 pub mod reservation;
@@ -23,6 +24,7 @@ pub use catalog::{
     BookRepository, BookUpdate, CatalogError, CatalogService, CreateOutcome, RepositoryError,
     book_from_metadata,
 };
+pub use commands::{CommandError, CommandOutcome, ImmediateCommands};
 pub use export::{ExportError, books_to_xlsx};
 pub use loan::{LoanError, LoanRepository, LoanRepositoryError, LoanService};
 pub use reservation::{

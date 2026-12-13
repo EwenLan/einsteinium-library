@@ -111,7 +111,7 @@ impl LoanRepository for SqliteLoanRepository {
     }
 }
 
-fn row_to_loan(row: &SqliteRow) -> Result<Loan, LoanRepositoryError> {
+pub(crate) fn row_to_loan(row: &SqliteRow) -> Result<Loan, LoanRepositoryError> {
     let status_raw: String = row.try_get("status").map_err(db_error)?;
     let status = match status_raw.as_str() {
         "active" => LoanStatus::Active,

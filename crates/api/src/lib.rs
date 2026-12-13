@@ -7,12 +7,14 @@ use axum::{
     routing::{get, patch, post},
 };
 use elib_app::{
-    AuthService, CatalogService, CoverFetcher, LoanService, MetadataService, ReservationService,
+    AuthService, CatalogService, CoverFetcher, ImmediateCommands, LoanService, MetadataService,
+    ReservationService,
 };
 use elib_jobs::JobService;
 
 mod auth;
 mod books;
+mod commands;
 mod errors;
 mod health;
 mod jobs;
@@ -31,6 +33,7 @@ pub struct ApiState {
     pub reservations: Arc<ReservationService>,
     pub covers: Arc<dyn CoverFetcher>,
     pub jobs: Arc<dyn JobService>,
+    pub commands: Arc<dyn ImmediateCommands>,
     pub version: &'static str,
     pub lan_url: String,
     pub https_enabled: bool,

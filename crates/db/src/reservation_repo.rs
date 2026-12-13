@@ -113,7 +113,9 @@ impl ReservationRepository for SqliteReservationRepository {
     }
 }
 
-fn row_to_reservation(row: &SqliteRow) -> Result<Reservation, ReservationRepositoryError> {
+pub(crate) fn row_to_reservation(
+    row: &SqliteRow,
+) -> Result<Reservation, ReservationRepositoryError> {
     let status_raw: String = row.try_get("status").map_err(db_error)?;
     let status = status_raw
         .parse::<ReservationStatus>()

@@ -3,13 +3,14 @@ use std::sync::Arc;
 use axum::{
     Json,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
 };
 use elib_app::LoanError;
 use elib_domain::{Loan, LoanStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CanManageLoans;
+use crate::commands::{command_error, command_outcome, idempotency_key, request_hash};
 use crate::{ApiError, ApiState};
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,7 +41,7 @@ impl From<Loan> for LoanResponse {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, serde::Serialize)]
 pub struct BorrowRequest {
     pub book_id: String,
     pub borrower_name: String,
@@ -49,26 +50,40 @@ pub struct BorrowRequest {
 pub async fn borrow(
     State(state): State<Arc<ApiState>>,
     auth: CanManageLoans,
+    headers: HeaderMap,
     Json(request): Json<BorrowRequest>,
 ) -> Result<(StatusCode, Json<LoanResponse>), ApiError> {
-    let loan = state
-        .loans
-        .borrow(&auth.0.user.id, &request.book_id, &request.borrower_name)
+    let key = idempotency_key(&headers)?;
+    let hash = request_hash("borrow", &request);
+    let outcome = state
+        .commands
+        .borrow(
+            &auth.0.user.id,
+            &request.book_id,
+            &request.borrower_name,
+            &key,
+            &hash,
+        )
         .await
-        .map_err(ApiError::from)?;
+        .map_err(command_error)?;
+    let loan = command_outcome(outcome);
     Ok((StatusCode::CREATED, Json(LoanResponse::from(loan))))
 }
 
 pub async fn return_loan(
     State(state): State<Arc<ApiState>>,
     auth: CanManageLoans,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<LoanResponse>, ApiError> {
-    let loan = state
-        .loans
-        .return_loan(&auth.0.user.id, &id)
+    let key = idempotency_key(&headers)?;
+    let hash = request_hash("return", &id);
+    let outcome = state
+        .commands
+        .return_loan(&auth.0.user.id, &id, &key, &hash)
         .await
-        .map_err(ApiError::from)?;
+        .map_err(command_error)?;
+    let loan = command_outcome(outcome);
     Ok(Json(LoanResponse::from(loan)))
 }
 

@@ -4,13 +4,16 @@
 //! 不再各自创建 `SqlitePool`。Repository 实现也集中在这里，保证 SQL 不散落到 API/server。
 
 mod book_repo;
+mod immediate_commands;
 mod loan_repo;
 mod reservation_repo;
 mod session_repo;
 mod sqlite_cache;
 mod user_repo;
 
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::Duration;
 
 use sqlx::SqlitePool;
@@ -19,11 +22,15 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use thiserror::Error;
 
 pub use book_repo::SqliteBookRepository;
+pub use immediate_commands::SqliteImmediateCommands;
 pub use loan_repo::SqliteLoanRepository;
 pub use reservation_repo::SqliteReservationRepository;
 pub use session_repo::SqliteSessionRepository;
 pub use sqlite_cache::SqliteMetadataCache;
 pub use user_repo::SqliteUserRepository;
+
+/// 闭包事务的 boxed future；由 `Database::write_transaction` 使用。
+pub type DbFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 
 /// 数据库打开参数。
 #[derive(Debug, Clone)]
@@ -61,6 +68,8 @@ pub enum DbError {
     Connect(#[from] sqlx::Error),
     #[error("执行数据库迁移失败: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error("数据库事务失败: {0}")]
+    Transaction(String),
 }
 
 /// 进程内唯一的 SQLite 入口。
@@ -97,4 +106,26 @@ impl Database {
     pub async fn close(&self) {
         self.pool.close().await;
     }
+
+    /// 在唯一写事务里执行闭包；事务句柄不能逃逸出闭包。
+    pub async fn write_transaction<T, E, F>(&self, operation: F) -> Result<T, E>
+    where
+        F: for<'a> FnOnce(&'a mut sqlx::SqliteConnection) -> DbFuture<'a, T, E>,
+        E: From<DbError>,
+    {
+        let mut transaction = self
+            .pool
+            .begin()
+            .await
+            .map_err(|error| E::from(DbError::Transaction(error.to_string())))?;
+        let value = operation(&mut transaction).await?;
+        transaction
+            .commit()
+            .await
+            .map_err(|error| E::from(DbError::Transaction(error.to_string())))?;
+        Ok(value)
+    }
 }
+
+#[cfg(test)]
+mod immediate_commands_tests;

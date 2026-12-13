@@ -206,12 +206,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-function jsonBody(body: unknown): RequestInit {
+function jsonBody(body: unknown, idempotencyKey?: string): RequestInit {
   return {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      ...(idempotencyKey ? { "Idempotency-Key": idempotencyKey } : {}),
+    },
     body: JSON.stringify(body),
   };
+}
+
+function newIdempotencyKey(): string {
+  return crypto.randomUUID();
 }
 
 export async function login(
@@ -436,14 +443,17 @@ export function borrowBook(input: {
 }): Promise<LoanRecord> {
   return request<LoanRecord>(
     "/api/v1/loans",
-    jsonBody({ book_id: input.bookId, borrower_name: input.borrowerName }),
+    jsonBody(
+      { book_id: input.bookId, borrower_name: input.borrowerName },
+      newIdempotencyKey(),
+    ),
   );
 }
 
 export function returnLoan(loanId: string): Promise<LoanRecord> {
   return request<LoanRecord>(
     `/api/v1/loans/${encodeURIComponent(loanId)}/return`,
-    { method: "POST" },
+    { method: "POST", headers: { "Idempotency-Key": newIdempotencyKey() } },
   );
 }
 
@@ -457,7 +467,10 @@ export function reserveBook(input: {
 }): Promise<ReservationRecord> {
   return request<ReservationRecord>(
     "/api/v1/reservations",
-    jsonBody({ book_id: input.bookId, holder_name: input.holderName }),
+    jsonBody(
+      { book_id: input.bookId, holder_name: input.holderName },
+      newIdempotencyKey(),
+    ),
   );
 }
 
@@ -466,7 +479,7 @@ export function releaseReservation(
 ): Promise<ReservationRecord> {
   return request<ReservationRecord>(
     `/api/v1/reservations/${encodeURIComponent(reservationId)}/release`,
-    { method: "POST" },
+    { method: "POST", headers: { "Idempotency-Key": newIdempotencyKey() } },
   );
 }
 

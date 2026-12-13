@@ -3,13 +3,14 @@ use std::sync::Arc;
 use axum::{
     Json,
     extract::{Path, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
 };
 use elib_app::ReservationError;
 use elib_domain::{Reservation, ReservationStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CanManageLoans;
+use crate::commands::{command_error, command_outcome, idempotency_key, request_hash};
 use crate::{ApiError, ApiState};
 
 #[derive(Debug, Clone, Serialize)]
@@ -38,7 +39,7 @@ impl From<Reservation> for ReservationResponse {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, serde::Serialize)]
 pub struct ReserveRequest {
     pub book_id: String,
     pub holder_name: String,
@@ -47,13 +48,23 @@ pub struct ReserveRequest {
 pub async fn reserve(
     State(state): State<Arc<ApiState>>,
     auth: CanManageLoans,
+    headers: HeaderMap,
     Json(request): Json<ReserveRequest>,
 ) -> Result<(StatusCode, Json<ReservationResponse>), ApiError> {
-    let reservation = state
-        .reservations
-        .reserve(&auth.0.user.id, &request.book_id, &request.holder_name)
+    let key = idempotency_key(&headers)?;
+    let hash = request_hash("reserve", &request);
+    let outcome = state
+        .commands
+        .reserve(
+            &auth.0.user.id,
+            &request.book_id,
+            &request.holder_name,
+            &key,
+            &hash,
+        )
         .await
-        .map_err(ApiError::from)?;
+        .map_err(command_error)?;
+    let reservation = command_outcome(outcome);
     Ok((
         StatusCode::CREATED,
         Json(ReservationResponse::from(reservation)),
@@ -63,13 +74,17 @@ pub async fn reserve(
 pub async fn release(
     State(state): State<Arc<ApiState>>,
     auth: CanManageLoans,
+    headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<ReservationResponse>, ApiError> {
-    let reservation = state
-        .reservations
-        .release(&auth.0.user.id, &id)
+    let key = idempotency_key(&headers)?;
+    let hash = request_hash("release", &id);
+    let outcome = state
+        .commands
+        .release(&auth.0.user.id, &id, &key, &hash)
         .await
-        .map_err(ApiError::from)?;
+        .map_err(command_error)?;
+    let reservation = command_outcome(outcome);
     Ok(Json(ReservationResponse::from(reservation)))
 }
 
