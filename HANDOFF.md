@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 18:55（Asia/Shanghai）
+> 最后更新：2026-12-13 19:10（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -326,6 +326,13 @@
 - `BlockingPool` 启动时固定创建 `blocking_threads` 个 OS 线程；
 - ExportAgent 的 Excel 生成改走 blocking 池；`catch_unwind` 保证单任务 panic 不杀线程；
 - 当前 `worker_threads` RuntimeBuilder 仍未接；下一步补。
+
+### 2.41 第四十一段：自定义 RuntimeBuilder（2026-12-13）
+
+- `main` 改为同步入口，按配置创建 Tokio Runtime：`worker_threads` + `max_blocking_threads`；
+- 启动日志打印 effective 线程数；不再使用默认 `#[tokio::main]`；
+- blocking 预创建池仍独立存在，Excel 导出走固定 8 线程；
+- TASKS M11-02 标记 DONE；78 个 Rust 测试通过。
 
 ## 3. 需求结论（已确认）
 

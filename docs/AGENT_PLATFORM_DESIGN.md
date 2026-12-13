@@ -1342,7 +1342,7 @@ Job 提交 -> 内存队列 -> 内存 claim -> 内存状态机 -> 内存 effect �
 - 借出/归还/保留已包装成 `ExecutionMode::Immediate` Agent，并接入 `AgentPlatform::execute_immediate`；
 - `command_idempotency` 已落库（Phase 1，仅成功响应）；
 - MCP 尚未改为 `elib serve` 本地客户端；
-- DbService actor、worker_threads 自定义 RuntimeBuilder（单实例锁/Immediate 闸门/DbTransaction/命令幂等/blocking 预创建已完成）；
+- DbService actor（单实例锁/Immediate 闸门/DbTransaction/命令幂等/blocking 预创建/自定义 RuntimeBuilder 已完成）；
 - Job/SSE 产物只存在内存，重启丢失；
 - `elib mcp` 仍是独立 binary，未迁移。
 
@@ -1377,7 +1377,7 @@ curl -k -b cookie -H "X-CSRF-Token: ..." -X POST \
 - `BlockingPool::new(blocking_threads)` 启动时创建固定 OS 线程；
 - Excel 生成通过 `BlockingPool::run` 执行，不占 tokio worker；
 - 单任务 panic 由 `catch_unwind` 隔离，线程不丢失；
-- 当前 `worker_threads` 仍由默认 tokio main 决定，RuntimeBuilder 待补。
+- `worker_threads`/`max_blocking_threads` 已由自定义 Tokio RuntimeBuilder 应用；启动日志打印 effective 值。
 
 ## 25. Immediate 命令幂等实现（2026-12-13）
 
