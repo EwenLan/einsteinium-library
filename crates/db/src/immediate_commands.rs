@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use sqlx::{Row, SqliteConnection};
 use uuid::Uuid;
 
-use crate::{Database, DbError, loan_repo, reservation_repo};
+use crate::{Database, DbError, WritePriority, loan_repo, reservation_repo};
 
 const LOAN_DAYS: i64 = 30;
 const MAX_NAME_CHARS: usize = 64;
@@ -51,7 +51,7 @@ impl ImmediateCommands for SqliteImmediateCommands {
         let key = idempotency_key.to_string();
         let hash = request_hash.to_string();
         self.db
-            .write_transaction(move |tx| {
+            .write_transaction_with_priority(WritePriority::Immediate, move |tx| {
                 Box::pin(async move {
                     if let Some(replayed) =
                         claim(tx, &operator_id, &key, "borrow", &hash, now).await?
@@ -103,7 +103,7 @@ impl ImmediateCommands for SqliteImmediateCommands {
         let key = idempotency_key.to_string();
         let hash = request_hash.to_string();
         self.db
-            .write_transaction(move |tx| {
+            .write_transaction_with_priority(WritePriority::Immediate, move |tx| {
                 Box::pin(async move {
                     if let Some(replayed) =
                         claim(tx, &operator_id, &key, "return", &hash, now).await?
@@ -156,7 +156,7 @@ impl ImmediateCommands for SqliteImmediateCommands {
         let key = idempotency_key.to_string();
         let hash = request_hash.to_string();
         self.db
-            .write_transaction(move |tx| {
+            .write_transaction_with_priority(WritePriority::Immediate, move |tx| {
                 Box::pin(async move {
                     if let Some(replayed) =
                         claim(tx, &operator_id, &key, "reserve", &hash, now).await?
@@ -207,7 +207,7 @@ impl ImmediateCommands for SqliteImmediateCommands {
         let key = idempotency_key.to_string();
         let hash = request_hash.to_string();
         self.db
-            .write_transaction(move |tx| {
+            .write_transaction_with_priority(WritePriority::Immediate, move |tx| {
                 Box::pin(async move {
                     if let Some(replayed) =
                         claim(tx, &operator_id, &key, "release", &hash, now).await?

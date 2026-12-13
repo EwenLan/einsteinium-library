@@ -10,6 +10,7 @@ mod reservation_repo;
 mod session_repo;
 mod sqlite_cache;
 mod user_repo;
+mod write_gate;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -28,6 +29,7 @@ pub use reservation_repo::SqliteReservationRepository;
 pub use session_repo::SqliteSessionRepository;
 pub use sqlite_cache::SqliteMetadataCache;
 pub use user_repo::SqliteUserRepository;
+pub use write_gate::WritePriority;
 
 /// 闭包事务的 boxed future；由 `Database::write_transaction` 使用。
 pub type DbFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
@@ -76,6 +78,7 @@ pub enum DbError {
 #[derive(Clone)]
 pub struct Database {
     pool: SqlitePool,
+    write_gate: std::sync::Arc<write_gate::WriteGate>,
 }
 
 impl Database {
@@ -95,7 +98,10 @@ impl Database {
             .connect_with(connect_options)
             .await?;
         sqlx::migrate!("../../migrations").run(&pool).await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            write_gate: std::sync::Arc::new(write_gate::WriteGate::new()),
+        })
     }
 
     /// 仅供本模块的 Repository 实现使用；其他 crate 不能拿到连接池。
@@ -113,6 +119,21 @@ impl Database {
         F: for<'a> FnOnce(&'a mut sqlx::SqliteConnection) -> DbFuture<'a, T, E>,
         E: From<DbError>,
     {
+        self.write_transaction_with_priority(WritePriority::Durable, operation)
+            .await
+    }
+
+    /// 带优先级的写事务；Immediate 命令必须使用 Immediate。
+    pub async fn write_transaction_with_priority<T, E, F>(
+        &self,
+        priority: WritePriority,
+        operation: F,
+    ) -> Result<T, E>
+    where
+        F: for<'a> FnOnce(&'a mut sqlx::SqliteConnection) -> DbFuture<'a, T, E>,
+        E: From<DbError>,
+    {
+        let _permit = self.write_gate.acquire(priority).await;
         let mut transaction = self
             .pool
             .begin()
