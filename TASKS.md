@@ -297,7 +297,7 @@
 | M11-14 | DbTransaction 闭包接口与 Repository 改造 | write_transaction 闭包；Transactional/External effect；Repository 接事务；禁止事务逃逸/外部 I/O | M11-10 | L | TODO |
 | M11-15 | MCP service token / SSE ACL / SSE 重放 | 专用 principal；job 可见性；Last-Event-ID 无竞态；连接限制 | M11-11 | L | TODO |
 | M11-16 | Immediate 命令幂等 Phase 1（SQLite） | command_idempotency 同事务写业务+记录；同 key 重放；409 冲突；TTL；无 write-behind | M11-12 | L | TODO |
-| M11-17 | command_idempotency Phase 2（缓存） | 内存 LRU + singleflight；SQLite write-through；先 commit 后写缓存；命中重放 | M11-16 | M | TODO |
+| M11-17 | command_idempotency Phase 2（缓存，后续 Backlog） | 内存 LRU + singleflight；SQLite write-through；先 commit 后写缓存；命中重放；当前版本不做 | M11-16 | M | BACKLOG |
 
 **M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
 

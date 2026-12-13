@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 15:15（Asia/Shanghai）
+> 最后更新：2026-12-13 15:25（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -252,6 +252,13 @@
 - 评估判定：可用于非关键旁路，但**不能用于借出/归还/保留**；崩溃窗口会丢幂等记录，重试可能重复借出/保留。
 - 文档明确：Phase 1 保持 SQLite 同事务；Phase 2 只做 write-through 读缓存；DbService 异步队列必须等待 commit；ADR-060 标注拒绝 command write-behind。
 - 若坚持 write-behind，只能降级为 best-effort 去重并接受重复风险，不作为默认实现。
+
+### 2.31 第三十一段：当前版本只做 SQLite 幂等（2026-12-13）
+
+- 用户确认：当前版本先做 SQLite 落库幂等，IO/缓存问题后续解决。
+- 当前版本范围固定为 Phase 1：`command_idempotency` 表、强制 Idempotency-Key、业务写与记录同事务、重放/409/TTL；不做内存缓存、不做 write-behind。
+- Phase 2 缓存移到 Backlog（M11-17），必须等 Phase 1 正确性验证和 IO 数据后再做。
+- ADR-060、`docs/AGENT_PLATFORM_DESIGN.md` 21.6 已同步。
 
 ## 3. 需求结论（已确认）
 

@@ -1086,9 +1086,9 @@ db_writer_priority = "immediate_first"
 
 | 阶段 | 实现 | 是否保证幂等 |
 | --- | --- | --- |
-| Phase 1 | 仅 SQLite `command_idempotency`，业务写与记录同事务 | ✅ |
-| Phase 2 | 内存缓存已完成响应 + SQLite write-through | ✅ |
-| Phase 3（可选） | 异步 write-behind 仅用于非关键统计/审计 | ❌ 不用于命令幂等 |
+| Phase 1（当前版本） | 仅 SQLite `command_idempotency`，业务写与记录同事务 | ✅ |
+| Phase 2（后续 Backlog） | 内存缓存已完成响应 + SQLite write-through | ✅ |
+| Phase 3（不采用） | 异步 write-behind 用于命令幂等 | ❌ |
 
 **Phase 2 不能改变 Phase 1 的持久化语义。**
 
@@ -1179,7 +1179,20 @@ HTTP handler
 5. **测量收益**：先看 `command_idempotency` 写入占比，再决定是否值得缓存；
 6. 不要把异步 write-behind 当成“减少 IO 又不丢数据”的银弹。
 
-### 21.6 风险
+### 21.6 当前版本范围
+
+当前版本只实现 Phase 1：
+
+- 建 `command_idempotency` 表；
+- `Idempotency-Key` 强制校验；
+- 业务写与幂等记录同事务；
+- 同 key 重放首次响应；
+- 409 冲突；
+- 24h TTL，暂不做缓存；
+- 不做内存缓存、不做异步 write-behind；
+- Phase 2 等 IO/性能数据出来后再做。
+
+### 21.7 风险
 
 - 缓存与 DB 不一致时，DB 永远是权威；
 - 多进程部署时本地缓存不共享，SQLite 唯一键仍是最终防线；
