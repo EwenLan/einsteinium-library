@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 16:05（Asia/Shanghai）
+> 最后更新：2026-12-13 17:10（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -275,6 +275,15 @@
 - 实测：librarian1 登录 → 提交导出 → `succeeded` count=12 → 下载 Excel 200；SSE snapshot 正常。
 - 当前未做：借还保留 Immediate 接入、command_idempotency、MCP 代理、单实例锁、DbService/DbTransaction、blocking 预创建、worker_threads RuntimeBuilder；文档与 TASKS 已标注。
 - 验证：69 个 Rust 测试、clippy、typecheck、admin/mobile build 通过。
+
+### 2.34 第三十四段：借还保留 SQLite 命令幂等（2026-12-13）
+
+- 新增 `0008_command_idempotency.sql`、`ImmediateCommands` 端口、`SqliteImmediateCommands` 实现。
+- `Database::write_transaction` 闭包事务打通；借出/归还/保留/释放与幂等记录同事务。
+- API 四个写接口强制 `Idempotency-Key`；前端自动生成 key；错误码覆盖缺 key/冲突/进行中。
+- 实测：同 key 借出返回同一 loan id；loans 仅一行；冲突 409；return/reserve/release 可重放；缺 key 400；馆藏计数恢复。
+- 72 个 Rust 测试通过；clippy/typecheck 通过。
+- 尚未包成 Immediate Agent、单实例锁/Immediate 闸门、全 Repository 事务化、幂等清理任务、MCP 调用方 key。
 
 ## 3. 需求结论（已确认）
 

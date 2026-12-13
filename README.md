@@ -2,7 +2,7 @@
 
 面向小型工作室的自托管图书馆借阅管理系统，目标规模约 5 万册。Rust 后端在管理员 Mac 上单机运行，React + Ant Design 提供桌面管理端，手机浏览器通过局域网扫码完成采编、查询与借还；数据存 SQLite。
 
-> **当前状态（2026-12-13）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路；新增**内存 Agent 平台 + 异步导出 Job + SSE 状态推送**。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
+> **当前状态（2026-12-13）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路；新增**内存 Agent 平台 + 异步导出 Job + SSE 状态推送**；借出/归还/保留/释放已加 **SQLite 同事务命令幂等**。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
 
 ## 快速开始
 
@@ -223,7 +223,7 @@ config.toml                    启动目录配置
 ## 验证
 
 ```bash
-cargo test --workspace        # 69 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
+cargo test --workspace        # 72 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
 pnpm typecheck                # 两个 app + 两个 package
 pnpm --filter @elib/shared test
 ```

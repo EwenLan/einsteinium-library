@@ -1339,8 +1339,8 @@ Job 提交 -> 内存队列 -> 内存 claim -> 内存状态机 -> 内存 effect �
 
 ### 24.2 第一版未实现
 
-- 借出/归还/保留尚未改为 Immediate Agent（仍走现有同步 handler）；
-- `command_idempotency` 尚未落库；
+- 借出/归还/保留已接入 `ImmediateCommands` + SQLite 同事务幂等，但尚未包成 `ExecutionMode::Immediate` Agent；
+- `command_idempotency` 已落库（Phase 1，仅成功响应）；
 - MCP 尚未改为 `elib serve` 本地客户端；
 - 单实例锁、Immediate 闸门、DbService/DbTransaction、blocking 预创建池、worker_threads 自定义 RuntimeBuilder；
 - Job/SSE 产物只存在内存，重启丢失；
@@ -1370,3 +1370,38 @@ curl -k -b cookie -H "X-CSRF-Token: ..." -X POST \
 3. MCP -> local HTTP client；
 4. blocking 预创建池与 RuntimeBuilder；
 5. Acquisition/Import Agent。
+
+
+## 25. Immediate 命令幂等实现（2026-12-13）
+
+### 25.1 已实现
+
+- 新增迁移 `0008_command_idempotency.sql`；
+- `elib-app::ImmediateCommands` 端口；
+- `elib-db::SqliteImmediateCommands`：
+  - `Database::write_transaction` 闭包事务；
+  - 借出/归还/保留/释放与幂等记录同事务；
+  - 同 key 同 body 重放首次响应；
+  - 同 key 不同 body -> `IDEMPOTENCY_CONFLICT`；
+  - 失败事务回滚，不写成功响应；
+  - 24h TTL，claim 时清理过期记录。
+- API 四个写接口强制 `Idempotency-Key`；
+- 前端 `borrowBook` / `returnLoan` / `reserveBook` / `releaseReservation` 自动生成 key。
+
+### 25.2 尚未完成
+
+- `ImmediateCommands` 尚未包装成 `ExecutionMode::Immediate` Agent（当前是命令端口，不是 FSM Agent）；
+- 单实例锁 / Immediate 并发闸门；
+- 全 Repository 事务化；
+- 幂等表后台清理任务；
+- MCP 调用方必须遵守 Idempotency-Key（后续接入）。
+
+### 25.3 验证
+
+```text
+borrow 同 key 两次 -> 同一 loan id，loans 只有一行
+同 key 不同 body -> 409 IDEMPOTENCY_CONFLICT
+return 重放 -> 首次 returned 结果
+reserve/release 重放 -> 首次结果
+缺 key -> 400 IDEMPOTENCY_KEY_REQUIRED
+```
