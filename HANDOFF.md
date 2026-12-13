@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-14 01:50（Asia/Shanghai）
+> 最后更新：2026-12-14 02:00（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -356,6 +356,12 @@
 - SSE 连接上限（默认 64），满时 503 SSE_BUSY；
 - systemd 用户服务模板与安装说明；
 - 79 个 Rust 测试通过；下一步远程更新/systemd 安装。
+
+### 2.45 第四十五段：Linux systemd 与运行时收尾（2026-12-14）
+
+- 远程 192.168.1.25 已安装用户级 `elib.service`，release 二进制运行，`enabled` 且 `Linger=yes`；
+- `~/.config/elib.env` 0600 保存 `ELIB_MCP_TOKEN`；`elib-mcp` 通过 systemd 管理的 server 验证 `list_tags` 成功；
+- Job 完成 LRU、SSE 连接上限、启动幂等清理已上线；79 个 Rust 测试通过。
 
 ## 3. 需求结论（已确认）
 

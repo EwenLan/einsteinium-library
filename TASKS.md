@@ -283,7 +283,7 @@
 | --- | --- | --- | --- | --- | --- |
 | M11-01 | Job/FSM 契约与新 crate 骨架 | `elib-jobs`、`elib-runtime`、`elib-agents` 编译；FSM 表驱动测试通过；不改现有行为 | M10-13 | L | DONE |
 | M11-02 | 固定线程 RuntimeBuilder | 显式 worker_threads/blocking 上限；启动日志与 metrics 可验证；无自动扩缩容 | M11-01 | M | DONE（自定义 Runtime + blocking 预创建） |
-| M11-03 | 内存 JobScheduler + 优先级队列 | 内存 job/effect 状态、priority、完成 LRU；重启 `JOB_LOST`；无 jobs 表/lease | M11-02 | L | DOING（基础版；完成 LRU 待补） |
+| M11-03 | 内存 JobScheduler + 优先级队列 | 内存 job/effect 状态、priority、完成 LRU；重启 `JOB_LOST`；无 jobs 表/lease | M11-02 | L | DONE（完成 LRU 128） |
 | M11-04 | 单写协调器 | 所有写经一个有界队列；并发下无 database is locked；读走只读池 | M11-03 | L | TODO |
 | M11-05 | ExportAgent（首个 FSM） | 导出异步 202；可取消；SSE 进度；重启丢失可重提；文件校验 | M11-03/04 | L | DONE（单步 FSM） |
 | M11-06 | AcquisitionAgent | 采编 FSM；同 ISBN 资源锁；Provider 失败重试；兼容旧接口 | M11-05 | L | TODO |

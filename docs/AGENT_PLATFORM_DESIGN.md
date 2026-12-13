@@ -1439,4 +1439,4 @@ reserve/release 重放 -> 首次结果
 - Job 完成记录 LRU：`runtime.completed_job_limit` 默认 128；移除旧 Job 同时删除 artifact；
 - `command_idempotency` 启动时清理过期记录；
 - SSE 全局连接上限 `runtime.sse_max_connections` 默认 64，满时 503 `SSE_BUSY`；
-- 新增 `scripts/systemd/elib.service` 与安装说明，支持用户级 systemd 和 `ELIB_MCP_TOKEN` 环境文件。
+- 新增 `scripts/systemd/elib.service` 与安装说明，支持用户级 systemd 和 `ELIB_MCP_TOKEN` 环境文件；Linux 192.168.1.25 已安装并启用 `elib.service`（linger=yes）。
