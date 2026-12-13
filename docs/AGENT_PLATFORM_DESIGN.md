@@ -1342,7 +1342,7 @@ Job 提交 -> 内存队列 -> 内存 claim -> 内存状态机 -> 内存 effect �
 - 借出/归还/保留已接入 `ImmediateCommands` + SQLite 同事务幂等，但尚未包成 `ExecutionMode::Immediate` Agent；
 - `command_idempotency` 已落库（Phase 1，仅成功响应）；
 - MCP 尚未改为 `elib serve` 本地客户端；
-- 单实例锁、Immediate 闸门、DbService/DbTransaction、blocking 预创建池、worker_threads 自定义 RuntimeBuilder；
+- DbService actor、blocking 预创建池、worker_threads 自定义 RuntimeBuilder（单实例锁/Immediate 闸门/DbTransaction/命令幂等已落地）；
 - Job/SSE 产物只存在内存，重启丢失；
 - `elib mcp` 仍是独立 binary，未迁移。
 
@@ -1388,15 +1388,21 @@ curl -k -b cookie -H "X-CSRF-Token: ..." -X POST \
 - API 四个写接口强制 `Idempotency-Key`；
 - 前端 `borrowBook` / `returnLoan` / `reserveBook` / `releaseReservation` 自动生成 key。
 
-### 25.2 尚未完成
+### 25.2 运行时加固
+
+- `data/elib.lock` 已实现：`serve` 和 `admin` 启动时取 OS 排他锁；第二个进程立即退出；
+- Immediate 短事务有 `ImmediateGate`：默认上限 `immediate_max_inflight=4`，拿不到许可 250ms 后返回 503 `COMMAND_BUSY`；
+- `keep` 说明：锁文件常驻，锁随进程退出释放，不按 PID 删除。
+
+### 25.3 尚未完成
 
 - `ImmediateCommands` 尚未包装成 `ExecutionMode::Immediate` Agent（当前是命令端口，不是 FSM Agent）；
-- 单实例锁 / Immediate 并发闸门；
+- DbWriter 的 Immediate > Durable 优先级队列；
 - 全 Repository 事务化；
 - 幂等表后台清理任务；
 - MCP 调用方必须遵守 Idempotency-Key（后续接入）。
 
-### 25.3 验证
+### 25.4 验证
 
 ```text
 borrow 同 key 两次 -> 同一 loan id，loans 只有一行

@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 17:10（Asia/Shanghai）
+> 最后更新：2026-12-13 17:45（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -284,6 +284,13 @@
 - 实测：同 key 借出返回同一 loan id；loans 仅一行；冲突 409；return/reserve/release 可重放；缺 key 400；馆藏计数恢复。
 - 72 个 Rust 测试通过；clippy/typecheck 通过。
 - 尚未包成 Immediate Agent、单实例锁/Immediate 闸门、全 Repository 事务化、幂等清理任务、MCP 调用方 key。
+
+### 2.35 第三十五段：单实例锁与 Immediate 闸门（2026-12-13）
+
+- `data/elib.lock` OS 排他锁：serve/admin 启动获取，第二个进程失败退出；锁随进程退出释放，不按 PID 删除。
+- `ImmediateGate`：默认 `immediate_max_inflight` 上限；获取许可 250ms 超时返回 503 `COMMAND_BUSY`；借出/归还/保留/释放接入。
+- 实测：第二个 serve 立即失败；serve 运行时 admin 也拒绝（需停 serve 做密码维护）；借还链路正常。
+- 74 个 Rust 测试通过；TASKS M11-12 更新为“锁/命令幂等/闸门已完成；DbWriter 优先级待补”。
 
 ## 3. 需求结论（已确认）
 
