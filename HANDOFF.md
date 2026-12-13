@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-14 00:10（Asia/Shanghai）
+> 最后更新：2026-12-14 00:25（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -341,6 +341,13 @@
 - 服务端新增 `[mcp].token` / `ELIB_MCP_TOKEN` 的 Bearer 服务认证；MCP 以 librarian 服务 principal 访问，不能账号/借还；
 - 新增 `GET /api/v1/books/{id}` 供 MCP 按 ID 查询；
 - 本地实测 MCP initialize/tools/list/search/get/list_tags 正常；78 个 Rust 测试通过。
+
+### 2.43 第四十三段：Linux MCP HTTP 验证（2026-12-14）
+
+- 远程已拉取 MCP HTTP 版本并启动 `ELIB_MCP_TOKEN=remote-mcp-token`（测试令牌，建议轮换）。
+- `Authorization: Bearer` 直接访问 `/api/v1/books` 返回 200；`elib-mcp` 的 `list_tags` 工具通过本地 HTTP 返回成功。
+- MCP 不再打开 SQLite；服务端与 MCP 必须使用同一个 token。
+- 发行包自检通过，SHA256 `c6ac2260f343e0dee8efa6d88ce40dd605307f42985faff47ae9db7b837ed71a`。
 
 ## 3. 需求结论（已确认）
 
