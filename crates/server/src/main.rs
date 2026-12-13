@@ -90,8 +90,7 @@ impl Default for ServeArgs {
     }
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     // 必须在任何输出之前：双击启动时控制台默认是 GBK(936)，而程序写 UTF-8 → 乱码；
     // 同时决定日志是否带 ANSI 颜色（控制台不支持 VT 转义时关掉，避免把 `ESC[33m` 当文字打印）。
     let ansi = console::prepare().ansi;
@@ -116,14 +115,38 @@ async fn main() -> anyhow::Result<()> {
             // 之后所有相对路径都以该目录为基准（开发时就是仓库根，行为不变）。
             let home = embed::prepare().context("准备运行目录失败")?;
             embed::report(&home);
-            serve::serve(args, &home).await
+            let config = Config::load(&resolve_config_path(&args.config))?;
+            let runtime = build_runtime(&config)?;
+            runtime.block_on(serve::serve(config, &home))
         }
         Command::Admin(args) => {
             let home = embed::prepare().context("准备运行目录失败")?;
             embed::report(&home);
-            admin(args).await
+            let config = Config::load(&resolve_config_path(&args.config))?;
+            let runtime = build_runtime(&config)?;
+            runtime.block_on(admin(config, args.command))
         }
     }
+}
+
+fn build_runtime(config: &Config) -> anyhow::Result<tokio::runtime::Runtime> {
+    config
+        .runtime
+        .validate()
+        .map_err(|error| anyhow::anyhow!(error))?;
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(config.runtime.worker_threads)
+        .max_blocking_threads(config.runtime.blocking_threads)
+        .thread_name("elib-worker")
+        .enable_all()
+        .build()
+        .context("创建 tokio Runtime 失败")?;
+    tracing::info!(
+        worker_threads = config.runtime.worker_threads,
+        blocking_threads = config.runtime.blocking_threads,
+        "tokio Runtime 已创建"
+    );
+    Ok(runtime)
 }
 
 fn build_router(config: &Config, state: Arc<ApiState>) -> Router {
@@ -227,14 +250,13 @@ fn build_auth_service(db: &Database) -> Arc<AuthService> {
     ))
 }
 
-async fn admin(args: AdminArgs) -> anyhow::Result<()> {
-    let config = Config::load(&resolve_config_path(&args.config))?;
+async fn admin(config: Config, command: AdminCommand) -> anyhow::Result<()> {
     let _instance_lock = lock::InstanceLock::acquire(&config.data.dir)
         .context("获取单实例锁失败；请先停止 elib-server serve")?;
     let db = open_db(&config).await?;
     let auth = build_auth_service(&db);
 
-    match args.command {
+    match command {
         AdminCommand::Create {
             username,
             display_name,

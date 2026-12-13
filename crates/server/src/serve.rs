@@ -24,12 +24,11 @@ use elib_runtime::{AgentPlatform, BlockingPool};
 
 use crate::config::Config;
 use crate::{
-    ServeArgs, banner, build_auth_service, build_http_client, build_router, certgen, embed,
-    firewall, mask_proxy_url, net, open_db, resolve_config_path,
+    banner, build_auth_service, build_http_client, build_router, certgen, embed, firewall,
+    mask_proxy_url, net, open_db,
 };
 
-pub(crate) async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
-    let config = Config::load(&resolve_config_path(&args.config))?;
+pub(crate) async fn serve(config: Config, home: &embed::RuntimeHome) -> anyhow::Result<()> {
     let _instance_lock =
         crate::lock::InstanceLock::acquire(&config.data.dir).context("获取单实例锁失败")?;
     tracing::info!(path = %_instance_lock.path().display(), "已获取单实例锁");
