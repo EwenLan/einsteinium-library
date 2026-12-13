@@ -74,12 +74,8 @@ fn validate_origin(parts: &axum::http::request::Parts, lan_url: &str) -> Result<
     else {
         return Ok(());
     };
-    let host = parts
-        .headers
-        .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or_default();
-    if origin_matches_host(origin, host, lan_url) {
+    let host = request_host(parts);
+    if origin_matches_host(origin, &host, lan_url) {
         return Ok(());
     }
     tracing::warn!(%origin, %host, "Origin 与 Host 不匹配，拒绝写请求");
@@ -325,6 +321,25 @@ pub async fn change_password(
 /// - HTTP/2 的 `:authority` 与 Origin 大小写不保证一致；
 /// - 反向代理/开发代理可能改写 Host，因此也接受配置的局域网主机名；
 /// - 真正的 CSRF 防线是会话绑定的 X-CSRF-Token，Origin 是额外一层。
+fn request_host(parts: &axum::http::request::Parts) -> String {
+    // HTTP/2 的 :authority 不一定是 Host 头；优先读 Host，再读代理头/URI。
+    let header_host = parts
+        .headers
+        .get(header::HOST)
+        .or_else(|| parts.headers.get("x-forwarded-host"))
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(host) = header_host {
+        return host.to_string();
+    }
+    parts
+        .uri
+        .authority()
+        .map(|authority| authority.as_str().to_string())
+        .unwrap_or_default()
+}
+
 fn origin_matches_host(origin: &str, host: &str, lan_url: &str) -> bool {
     let Ok(origin_uri) = origin.parse::<axum::http::Uri>() else {
         return false;
@@ -342,6 +357,12 @@ fn origin_matches_host(origin: &str, host: &str, lan_url: &str) -> bool {
         {
             return true;
         }
+    }
+
+    if host.is_empty() && is_lan_host(&origin_host) {
+        // HTTP/2 可能没有 Host 头；Origin 仍是局域网地址时放行。
+        // CSRF 的真正防线仍是会话绑定的 X-CSRF-Token。
+        return true;
     }
 
     if is_loopback(&origin_host) {
@@ -369,6 +390,22 @@ fn origin_matches_host(origin: &str, host: &str, lan_url: &str) -> bool {
 fn is_loopback(host: &str) -> bool {
     let host = host.trim_matches(['[', ']']);
     host.eq_ignore_ascii_case("localhost") || host == "127.0.0.1" || host == "::1"
+}
+
+fn is_lan_host(host: &str) -> bool {
+    let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".local") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(address)) => {
+            address.is_private() || address.is_link_local() || address.is_loopback()
+        }
+        Ok(std::net::IpAddr::V6(address)) => {
+            address.is_unique_local() || address.is_unicast_link_local() || address.is_loopback()
+        }
+        Err(_) => false,
+    }
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -449,6 +486,8 @@ mod tests {
             "192.168.1.29:8443",
             "https://192.168.1.29:8443/m/"
         ));
-        assert!(!origin_matches_host("https://192.168.1.29:8443", "", ""));
+        assert!(origin_matches_host("https://192.168.1.29:8443", "", ""));
+        assert!(origin_matches_host("https://10.0.0.5:8443", "", ""));
+        assert!(!origin_matches_host("https://evil.example", "", ""));
     }
 }
