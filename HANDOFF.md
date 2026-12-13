@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 14:05（Asia/Shanghai）
+> 最后更新：2026-12-13 14:25（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -225,6 +225,12 @@
 - 用户确认：Job 状态推送采用 SSE；MCP 工具调用最长等待 5 分钟（300 秒）。
 - ADR-059 改为 Accepted；`docs/AGENT_PLATFORM_DESIGN.md` 17.6 明确超时返回 `job_id/state/timed_out`，不自动取消 Job，关闭 SSE，后续可重订阅或取消。
 - `TASKS.md` M11-11 验收补充 300s 上限；未实现代码。
+
+### 2.27 第二十七段：总体方案复审（2026-12-13）
+
+- 复审发现 5 个高优先级隐患：Immediate 无固定并发闸门、无单实例锁、DbService 缺事务句柄、租约缺 fencing、Immediate 缺幂等。
+- 中优先级：Agent 版本、SSE 重放竞态、SSE 隐私/连接限制、MCP service token、Worker panic supervisor、blocking 上限语义、CLI 迁移竞争、写入优先级反转。
+- `docs/AGENT_PLATFORM_DESIGN.md` 第 18 节记录风险/方案；TASKS M11-12..15 登记；当前仍是设计阶段，先定 DbService 事务接口与平台骨架，不先写业务 Agent。
 
 ## 3. 需求结论（已确认）
 

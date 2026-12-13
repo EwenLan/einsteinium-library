@@ -292,6 +292,10 @@
 | M11-09 | Immediate Agent 模式 | 借出/归还/保留注册为同一 Agent（ExecutionMode::Immediate）；复用 FSM/effect；不持久化 job；p95 不高于当前同步路径预算 | M11-04 | M | TODO |
 | M11-10 | DbService actor 与事务句柄 | typed DbCommand/oneshot；单写 lane；读池；事务只在 effect/Command 内；生命周期 FSM；背压/取消 | M11-04 | L | TODO |
 | M11-11 | Job 事件 SSE + MCP progress | job_events 事务写入；SSE 重放/心跳/终态；MCP progress；MCP 工具最长 300s，超时返回 job_id 且不自动取消；慢客户端 resync；无轮询 | M11-03 | L | TODO |
+| M11-12 | 运行时加固：单实例锁/Immediate 闸门/命令幂等 | 单实例锁；固定 Immediate 许可；Idempotency-Key；DbWriter 优先级 | M11-04 | L | TODO |
+| M11-13 | 租约 fencing 与 Agent 版本 | lease_version 条件更新；agent_version 兼容；过期 worker 不覆盖 | M11-03 | L | TODO |
+| M11-14 | DbTransaction 接口与 Repository 改造 | begin_write 事务句柄；effect 内多 SQL 原子；禁止跨 effect 持事务 | M11-10 | L | TODO |
+| M11-15 | MCP service token / SSE ACL / SSE 重放 | 专用 principal；job 可见性；Last-Event-ID 无竞态；连接限制 | M11-11 | L | TODO |
 
 **M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
 

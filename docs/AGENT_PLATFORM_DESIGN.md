@@ -726,3 +726,131 @@ MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟�
 - 进程崩溃后事件可从 `job_events` 重放；
 - MCP 收到 progress notification 并最终返回 tool result；
 - SSE 连接在终态后关闭；心跳可观测。
+
+## 18. 方案复审：遗漏与隐患（2026-12-13）
+
+总体方向可行，但以下问题必须在实现前定案；否则会在生产中出现事务不原子、重复执行或越权。
+
+### 18.1 高优先级（必须先解决）
+
+#### H1. Immediate 命令没有固定并发闸门
+
+- 问题：Immediate 不走 Worker 队列，但 HTTP handler 数量不受固定线程数限制；突发请求会同时压 DbWriter，反而拖慢主场景。
+- 风险：SQLite 写队列暴涨、`busy_timeout`、p95 抖动。
+- 方案：
+  - `ImmediateGate` 固定许可（例如 4/8）由平台持有；
+  - 超过许可的请求排队但设置短超时，超时返回 503/429；
+  - DbWriter 队列按优先级排序：Immediate > Durable effect；
+  - 监控 `immediate_inflight`、`immediate_wait_ms`。
+
+#### H2. 没有单实例锁，两个 serve 会同时调度
+
+- 问题：两个 `elib serve` 打开同一 DB，会各自 claim Job、各自启动 Worker/DbService；租约只能减少重复，不能保证单实例。
+- 风险：重复执行、资源键冲突、迁移竞争、SSE 事件重复。
+- 方案：
+  - 启动时获取 OS 文件锁（如 `data/elib.lock`）；拿不到锁直接退出；
+  - `elib admin` CLI 不启动平台，但要与 serve 协调迁移/写锁；
+  - MCP 只代理，不开 DB。
+
+#### H3. DbService actor 还缺少“事务句柄”接口
+
+- 问题：当前 `elib-db` Repository 各自从 pool 取连接；effect 内多条 SQL 无法原子执行。
+- 风险：job 状态与业务写入分离；outbox 状态不一致。
+- 方案：
+  - `DbClient::begin_write()` 返回 `DbTransaction`；
+  - Repository 方法接受 `&mut DbTransaction` 或在 transaction 上执行；
+  - 一个 effect 只能持有一个事务，禁止跨 effect/跨 Worker；
+  - 事务内禁止外部 I/O 和 `spawn_blocking`；
+  - 读写分离：读使用 read pool，写使用单写 lane。
+
+#### H4. 租约缺少 fencing token
+
+- 问题：Worker A 租约过期，Worker B claim 后，A 恢复并提交完成/失败，会覆盖 B 的状态。
+- 风险：同一 Job 双执行、状态倒退。
+- 方案：
+  - `jobs.lease_version`（单调递增）；
+  - claim 返回 `(job, lease_version)`；
+  - 所有 heartbeat/complete/retry/fail 更新都带 `WHERE lease_version = ? AND worker_id = ?`；
+  - 旧 worker 更新 0 行必须放弃结果；
+  - 效果幂等键包含 `job_id + effect_seq`，仍可重放。
+
+#### H5. Immediate 命令缺少幂等语义
+
+- 问题：借出/归还/保留是主场景；HTTP 超时后客户端重试可能重复借出/重复归还。
+- 风险：重复借阅、重复释放、用户投诉。
+- 方案：
+  - 所有 Immediate 写接口强制 `Idempotency-Key`；
+  - 平台维护 `command_idempotency` 表（或复用 jobs 的唯一键）；
+  - 短 TTL（如 24h）；同 key 返回首次结果；
+  - 借出/归还的业务唯一约束作为第二道防线。
+
+### 18.2 中优先级（实现时补齐）
+
+#### M1. Agent 版本与在途 Job
+
+- 发布新代码后，旧 job 的 `state_json` 可能不再匹配新转移表。
+- 方案：`jobs.agent_version`；注册表保留至少一个旧版本（或明确 TTL/迁移）；不支持版本进入 `failed(UNSUPPORTED_VERSION)`，不得静默执行。
+
+#### M2. SSE 重放的竞态
+
+- 先查历史事件再订阅实时流，中间可能漏事件。
+- 方案：先订阅（缓存）→ 查 `job_events` → 按 `seq` 去重合并；或用 `seq` 水位线协议；客户端按 seq 幂等。
+- 事件保留期（例如 7 天）与清理任务必须实现。
+
+#### M3. SSE 连接与隐私
+
+- 每 Job 一条长连接可能触发浏览器/代理连接上限；
+- Job 事件可能含书名、借阅人、下载 token。
+- 方案：连接数/时长限制；job 可见性按创建者+标签校验；结果下载使用短期 token；日志不打印敏感 payload。
+
+#### M4. MCP service token 与审计
+
+- MCP 是本地 HTTP 客户端，必须解决“以谁的身份提交 Job”。
+- 方案：
+  - 专用 service principal（只授予书目/Job 权限）；
+  - Bearer token 放 header，不入 URL；
+  - 只监听 loopback / Unix socket；
+  - Job 记录 `actor=service:mcp`，审计可追溯；
+  - token 轮换与最小权限。
+
+#### M5. Worker panic 与 supervisor
+
+- 固定 Worker 如果 panic，池会少一个消费者；不能靠“进程还活着”。
+- 方案：
+  - `JoinSet`/supervisor 捕获 `JoinError`；
+  - 记录 `worker_restart_total`；
+  - 连续 panic 触发 readiness 失败/进程退出，由 systemd/launchd 重启；
+  - Job 回到 queued（租约过期）。
+
+#### M6. blocking_threads 是上限，不是预创建
+
+- `tokio::max_blocking_threads` 只限制上限，线程按需创建；若要求“固定线程”，需要明确“固定上限 + 首次按需”。
+- 方案：启动日志说明；如必须固定，使用固定大小阻塞执行器（独立线程池）并在启动时创建。
+
+#### M7. DbService 与 CLI 的迁移竞争
+
+- `elib admin` 与 `elib serve` 同时打开 DB 可能竞争迁移。
+- 方案：迁移只在单实例锁内执行；CLI 检测 serve 锁或使用只读/短事务；
+- 生产发布顺序：停 serve → 迁移/备份 → 启动新版本。
+
+#### M8. 优先级反转
+
+- Immediate 的 DB 写可能排在批量导入的 effect 后面。
+- 方案：DbWriter 队列分优先级；Immediate 保留配额；批量 effect 单批限流。
+
+### 18.3 低优先级
+
+- 事件/Job 历史保留与清理；
+- 队列深度、Worker 利用率、SSE 连接数指标；
+- 多客户端 SSE 测试；
+- 取消传播（HTTP → MCP → Job）；
+- 备份与 Job 运行并发；
+- 结果文件生命周期和下载 token 过期；
+- 审计日志写入（当前尚未实现）。
+
+### 18.4 复审结论
+
+- 架构方向不变；
+- **H1–H5 必须在 M11 前三个迭代内完成**；
+- M1–M8 在对应 Agent/SSE/MCP 实现时完成；
+- 当前仍处于设计阶段，不应开始写业务 Agent 代码，先把平台骨架与 DbService 事务接口定稳。
