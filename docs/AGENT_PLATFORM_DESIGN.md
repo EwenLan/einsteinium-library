@@ -1432,3 +1432,11 @@ return 重放 -> 首次 returned 结果
 reserve/release 重放 -> 首次结果
 缺 key -> 400 IDEMPOTENCY_KEY_REQUIRED
 ```
+
+
+## 27. 运行时收尾（2026-12-14）
+
+- Job 完成记录 LRU：`runtime.completed_job_limit` 默认 128；移除旧 Job 同时删除 artifact；
+- `command_idempotency` 启动时清理过期记录；
+- SSE 全局连接上限 `runtime.sse_max_connections` 默认 64，满时 503 `SSE_BUSY`；
+- 新增 `scripts/systemd/elib.service` 与安装说明，支持用户级 systemd 和 `ELIB_MCP_TOKEN` 环境文件。

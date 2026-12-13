@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-14 00:25（Asia/Shanghai）
+> 最后更新：2026-12-14 01:50（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -348,6 +348,14 @@
 - `Authorization: Bearer` 直接访问 `/api/v1/books` 返回 200；`elib-mcp` 的 `list_tags` 工具通过本地 HTTP 返回成功。
 - MCP 不再打开 SQLite；服务端与 MCP 必须使用同一个 token。
 - 发行包自检通过，SHA256 `c6ac2260f343e0dee8efa6d88ce40dd605307f42985faff47ae9db7b837ed71a`。
+
+### 2.44 第四十四段：运行时收尾（2026-12-14）
+
+- Job 完成 LRU（默认 128）与 artifact 清理；
+- 启动清理过期 command_idempotency；
+- SSE 连接上限（默认 64），满时 503 SSE_BUSY；
+- systemd 用户服务模板与安装说明；
+- 79 个 Rust 测试通过；下一步远程更新/systemd 安装。
 
 ## 3. 需求结论（已确认）
 
