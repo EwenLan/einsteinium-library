@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 12:55（Asia/Shanghai）
+> 最后更新：2026-12-13 13:05（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -194,6 +194,12 @@
 - 设计采用显式表驱动注册 + 启动完整性校验（kind 唯一、状态可达、终态无出边、effect 全覆盖）；采用 jobs + job_effects outbox、租约、幂等键；固定 Worker 池 Interactive/Batch/Maintenance。
 - `AGENTS.md`、`DESIGN.md`、README docs 表、ADR-055 已加链接；`TASKS.md` M11 仍是 TODO，未实现。
 - 需要用户确认：长任务范围、MCP 进程模型、跨进程 DB 语义、注册方式、固定线程默认值、outbox 至少一次语义、采编同步/异步、队列满行为。
+
+### 2.22 第二十二段：短事务 CommandLane（2026-12-13）
+
+- 明确借出/归还/保留不走 Job：它们是短、强一致、需要立即返回业务冲突的本地事务；Job 会增加入队/租约/状态机/outbox/轮询和排队延迟。
+- `docs/AGENT_PLATFORM_DESIGN.md` 增加 CommandLane vs AgentLane 的判定标准与对比；ADR-057（Proposed）、TASKS M11-09 同步。
+- 统一平台仍共用 DbWriter、审计、超时、取消、指标和停机，不牺牲“统一调度”的边界。
 
 ## 3. 需求结论（已确认）
 

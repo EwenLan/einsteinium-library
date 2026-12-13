@@ -289,6 +289,7 @@
 | M11-06 | AcquisitionAgent | 采编 FSM；同 ISBN 资源锁；Provider 失败重试；兼容旧接口 | M11-05 | L | TODO |
 | M11-07 | Import/Maintenance Agent | 5 万行分批恢复；备份/清理；取消 | M11-06 | L | TODO |
 | M11-08 | 单二进制 `elib` + `elib mcp` | serve/mcp/admin 子命令；Harness 配置迁移；发布包一个可执行文件 | M11-02 | M | TODO |
+| M11-09 | CommandLane 短事务通道 | 借出/归还/保留走同步 CommandLane；与 AgentLane 共用 DbWriter/审计/停机；p95 不高于当前同步路径预算 | M11-04 | M | TODO |
 
 **M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
 

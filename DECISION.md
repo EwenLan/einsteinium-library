@@ -57,6 +57,7 @@
 | ADR-047 | Google Books 使用项目 API key，无 key 不保证配额 | Accepted |
 | ADR-055 | 单程序固定线程运行时 + 持久化 Job + Agent/FSM | Proposed |
 | ADR-056 | SQLite 访问集中到 elib-db，其他 crate 禁止 sqlx | Accepted |
+| ADR-057 | 短事务 CommandLane 与长任务 AgentLane 共用平台 | Proposed |
 
 ---
 
@@ -925,3 +926,20 @@
   - `elib-infra` 只保留 Provider/封面/Argon2/时钟；
   - 新增数据库能力必须在 `elib-db` 实现，不能从 API server 绕过。
 - **被否方案**：各 bin 各自 open/migrate（当前问题）；把 Repository 留在 infra 但只抽 pool（边界不彻底）；引入外部 DB（超出单机目标）。
+---
+
+## ADR-057 短事务 CommandLane 与长任务 AgentLane 共用平台
+
+- **状态**：Proposed
+- **日期**：2026-12-13
+- **背景**：统一 Agent/Worker 平台如果强制借出/归还/保留也走 Job，会给毫秒级本地事务增加入队、租约、状态机、outbox 和客户端轮询开销；高峰期还会排在导入/导出后面。
+- **决策**：
+  - 同一 `AgentPlatform` 下提供两条通道：
+    - `CommandLane`：短事务直接等待 DbWriter，返回最终结果，不持久化 job；
+    - `AgentLane`：长任务进入 jobs/outbox，固定 Worker 池执行，返回 202 + job id。
+  - 两条通道共用 DbWriter、审计、超时、取消、指标和停机；业务模块仍不能自建线程/队列。
+  - 借出/归还/保留默认走 CommandLane；采编、导出、导入、维护走 AgentLane。
+- **后果**：
+  - 统一平台不牺牲短事务 p95；长任务仍可恢复/重试/背压。
+  - 需要明确每个用例属于哪条通道，防止把长任务塞进 CommandLane 阻塞请求。
+- **被否方案**：全部走 Job（短事务变慢、语义变复杂）；全部同步（长任务阻塞 HTTP，无法恢复）。
