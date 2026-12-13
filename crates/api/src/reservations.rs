@@ -10,9 +10,7 @@ use elib_domain::{Reservation, ReservationStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CanManageLoans;
-use crate::commands::{
-    acquire_immediate, command_error, command_outcome, idempotency_key, request_hash,
-};
+use crate::commands::{acquire_immediate, idempotency_key, immediate_error, request_hash};
 use crate::{ApiError, ApiState};
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,18 +54,29 @@ pub async fn reserve(
     let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("reserve", &request);
-    let outcome = state
-        .commands
-        .reserve(
+    let value = state
+        .jobs
+        .execute_immediate(
+            "reserve",
             &auth.0.user.id,
-            &request.book_id,
-            &request.holder_name,
-            &key,
-            &hash,
+            serde_json::json!({
+                "owner": auth.0.user.id,
+                "book_id": request.book_id,
+                "holder_name": request.holder_name,
+                "idempotency_key": key,
+                "request_hash": hash,
+            }),
         )
         .await
-        .map_err(command_error)?;
-    let reservation = command_outcome(outcome);
+        .map_err(immediate_error)?;
+    let reservation: elib_domain::Reservation = serde_json::from_value(value).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "COMMAND_DECODE_FAILED",
+            "保留结果解析失败",
+            error.to_string(),
+        )
+    })?;
     Ok((
         StatusCode::CREATED,
         Json(ReservationResponse::from(reservation)),
@@ -83,12 +92,28 @@ pub async fn release(
     let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("release", &id);
-    let outcome = state
-        .commands
-        .release(&auth.0.user.id, &id, &key, &hash)
+    let value = state
+        .jobs
+        .execute_immediate(
+            "release",
+            &auth.0.user.id,
+            serde_json::json!({
+                "owner": auth.0.user.id,
+                "reservation_id": id,
+                "idempotency_key": key,
+                "request_hash": hash,
+            }),
+        )
         .await
-        .map_err(command_error)?;
-    let reservation = command_outcome(outcome);
+        .map_err(immediate_error)?;
+    let reservation: elib_domain::Reservation = serde_json::from_value(value).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "COMMAND_DECODE_FAILED",
+            "释放保留结果解析失败",
+            error.to_string(),
+        )
+    })?;
     Ok(Json(ReservationResponse::from(reservation)))
 }
 

@@ -70,6 +70,62 @@ mod tests {
         }
     }
 
+    struct FailingAgent {
+        descriptor: AgentDescriptor,
+    }
+
+    #[async_trait]
+    impl Agent for FailingAgent {
+        fn descriptor(&self) -> &AgentDescriptor {
+            &self.descriptor
+        }
+
+        async fn execute_effect(
+            &self,
+            _context: &EffectContext,
+            _effect: &str,
+            _payload: &Value,
+        ) -> Result<EffectOutput, AgentError> {
+            Err(AgentError::Business {
+                code: "BOOK_NOT_AVAILABLE".to_string(),
+                message: "无可用馆藏".to_string(),
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn immediate_business_error_maps_to_immediate_error() {
+        const TRANSITIONS: &[TransitionRule] = &[TransitionRule {
+            from: "received",
+            event: "start",
+            to: "succeeded",
+            effects: &["execute"],
+        }];
+        let agent = Arc::new(FailingAgent {
+            descriptor: AgentDescriptor {
+                kind: "fail",
+                mode: ExecutionMode::Immediate,
+                class: ExecutionClass::Immediate,
+                priority: JobPriority::Interactive,
+                initial_state: "received",
+                transitions: TRANSITIONS,
+                terminal_states: &["succeeded"],
+                effects: &["execute"],
+            },
+        });
+        let platform = AgentPlatform::start(config(), vec![agent])
+            .await
+            .expect("platform start");
+        let error = platform
+            .execute_immediate("fail", "u1", json!({}))
+            .await
+            .expect_err("must fail");
+        assert!(matches!(
+            error,
+            elib_jobs::JobClientError::Immediate { ref code, .. } if code == "BOOK_NOT_AVAILABLE"
+        ));
+    }
+
     #[tokio::test]
     async fn durable_job_reaches_success() {
         let platform = AgentPlatform::start(config(), vec![agent(ExecutionMode::Durable, "fake")])
@@ -107,11 +163,11 @@ mod tests {
             AgentPlatform::start(config(), vec![agent(ExecutionMode::Immediate, "quick")])
                 .await
                 .expect("platform start");
-        let artifact = platform
+        let output = platform
             .execute_immediate("quick", "u1", json!({}))
             .await
             .expect("immediate");
-        assert!(artifact.is_none());
+        assert!(output.artifact.is_none());
         assert!(platform.kinds().contains(&"quick"));
     }
 

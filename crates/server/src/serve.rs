@@ -38,7 +38,7 @@ pub(crate) async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow:
     log_proxy(&config);
     let providers = build_providers(&config, &direct_client, &proxied_client)?;
     let services = build_services(&config, &db, providers, direct_client, &proxied_client).await?;
-    let jobs = build_jobs(&config, services.catalog.clone()).await?;
+    let jobs = build_jobs(&config, services.catalog.clone(), services.commands.clone()).await?;
     let bootstrapped = services.bootstrapped;
     let tls = certgen::prepare(&config)?;
     log_tls(&config, &tls);
@@ -185,8 +185,9 @@ fn log_tls(config: &Config, tls: &certgen::TlsOutcome) {
 async fn build_jobs(
     config: &Config,
     catalog: Arc<elib_app::CatalogService>,
+    commands: Arc<dyn ImmediateCommands>,
 ) -> anyhow::Result<Arc<dyn JobService>> {
-    let agents = build_agents(catalog);
+    let agents = build_agents(catalog, commands);
     let platform = AgentPlatform::start(config.runtime.clone(), agents)
         .await
         .context("启动 Agent 平台失败")?;
@@ -216,7 +217,6 @@ fn build_state(
         reservations: services.reservations,
         covers: services.covers,
         jobs,
-        commands: services.commands,
         immediate_gate: Arc::new(ImmediateGate::new(config.runtime.immediate_max_inflight)),
         version: env!("CARGO_PKG_VERSION"),
         lan_url: mobile_url,

@@ -206,6 +206,12 @@ fn job_error(error: JobClientError) -> ApiError {
             "任务服务不可用",
             "请稍后重试",
         ),
+        JobClientError::Immediate { code, message } => ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "JOB_IMMEDIATE_FAILED",
+            "即时操作失败",
+            format!("{code}: {message}"),
+        ),
     }
 }
 

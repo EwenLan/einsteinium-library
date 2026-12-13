@@ -8,7 +8,7 @@ mod service;
 mod worker;
 
 pub use config::RuntimeConfig;
-pub use platform::{AgentPlatform, PlatformError};
+pub use platform::{AgentPlatform, ImmediateOutput, PlatformError};
 
 #[cfg(test)]
 mod platform_tests;

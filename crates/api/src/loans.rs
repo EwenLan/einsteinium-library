@@ -10,9 +10,7 @@ use elib_domain::{Loan, LoanStatus};
 use serde::{Deserialize, Serialize};
 
 use crate::auth::CanManageLoans;
-use crate::commands::{
-    acquire_immediate, command_error, command_outcome, idempotency_key, request_hash,
-};
+use crate::commands::{acquire_immediate, idempotency_key, immediate_error, request_hash};
 use crate::{ApiError, ApiState};
 
 #[derive(Debug, Clone, Serialize)]
@@ -58,18 +56,29 @@ pub async fn borrow(
     let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("borrow", &request);
-    let outcome = state
-        .commands
-        .borrow(
+    let value = state
+        .jobs
+        .execute_immediate(
+            "borrow",
             &auth.0.user.id,
-            &request.book_id,
-            &request.borrower_name,
-            &key,
-            &hash,
+            serde_json::json!({
+                "owner": auth.0.user.id,
+                "book_id": request.book_id,
+                "borrower_name": request.borrower_name,
+                "idempotency_key": key,
+                "request_hash": hash,
+            }),
         )
         .await
-        .map_err(command_error)?;
-    let loan = command_outcome(outcome);
+        .map_err(immediate_error)?;
+    let loan: elib_domain::Loan = serde_json::from_value(value).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "COMMAND_DECODE_FAILED",
+            "借出结果解析失败",
+            error.to_string(),
+        )
+    })?;
     Ok((StatusCode::CREATED, Json(LoanResponse::from(loan))))
 }
 
@@ -82,12 +91,28 @@ pub async fn return_loan(
     let _permit = acquire_immediate(&state).await?;
     let key = idempotency_key(&headers)?;
     let hash = request_hash("return", &id);
-    let outcome = state
-        .commands
-        .return_loan(&auth.0.user.id, &id, &key, &hash)
+    let value = state
+        .jobs
+        .execute_immediate(
+            "return_loan",
+            &auth.0.user.id,
+            serde_json::json!({
+                "owner": auth.0.user.id,
+                "loan_id": id,
+                "idempotency_key": key,
+                "request_hash": hash,
+            }),
+        )
         .await
-        .map_err(command_error)?;
-    let loan = command_outcome(outcome);
+        .map_err(immediate_error)?;
+    let loan: elib_domain::Loan = serde_json::from_value(value).map_err(|error| {
+        ApiError::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "COMMAND_DECODE_FAILED",
+            "归还结果解析失败",
+            error.to_string(),
+        )
+    })?;
     Ok(Json(LoanResponse::from(loan)))
 }
 

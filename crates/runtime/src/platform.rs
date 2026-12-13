@@ -76,6 +76,13 @@ pub(crate) struct AgentRunOutput {
     pub(crate) result: Option<Value>,
 }
 
+/// Immediate 执行结果；当前不产生 Job。
+#[derive(Debug)]
+pub struct ImmediateOutput {
+    pub result: Option<Value>,
+    pub artifact: Option<Artifact>,
+}
+
 impl AgentPlatform {
     pub async fn start(
         config: RuntimeConfig,
@@ -166,7 +173,7 @@ impl AgentPlatform {
         kind: &str,
         owner: &str,
         payload: Value,
-    ) -> Result<Option<Artifact>, JobClientError> {
+    ) -> Result<ImmediateOutput, JobClientError> {
         let agent = self
             .inner
             .registry
@@ -180,7 +187,10 @@ impl AgentPlatform {
         let output = self
             .run_agent_effects(agent, "immediate", owner, &payload, None)
             .await?;
-        Ok(output.artifact)
+        Ok(ImmediateOutput {
+            result: output.result,
+            artifact: output.artifact,
+        })
     }
 
     pub async fn get(&self, id: &str) -> Result<Option<JobView>, JobClientError> {
@@ -346,7 +356,7 @@ impl AgentPlatform {
             let effect_output = agent
                 .execute_effect(&context, effect, payload)
                 .await
-                .map_err(|error| JobClientError::Invalid(error.to_string()))?;
+                .map_err(agent_error)?;
             output.artifact = effect_output.artifact.or(output.artifact);
             output.result = effect_output.result.or(output.result);
         }
@@ -359,6 +369,15 @@ impl AgentPlatform {
             .lock()
             .await
             .insert(id.to_string(), artifact);
+    }
+}
+
+fn agent_error(error: elib_jobs::AgentError) -> JobClientError {
+    match error {
+        elib_jobs::AgentError::Business { code, message } => {
+            JobClientError::Immediate { code, message }
+        }
+        other => JobClientError::Invalid(other.to_string()),
     }
 }
 

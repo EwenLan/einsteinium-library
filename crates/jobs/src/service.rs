@@ -29,6 +29,8 @@ pub enum JobClientError {
     Invalid(String),
     #[error("任务服务不可用")]
     Unavailable,
+    #[error("Immediate 命令失败 {code}: {message}")]
+    Immediate { code: String, message: String },
 }
 
 #[async_trait]
@@ -38,5 +40,11 @@ pub trait JobService: Send + Sync {
     async fn cancel(&self, id: &str) -> Result<JobView, JobClientError>;
     async fn subscribe(&self, id: &str) -> Result<JobSubscription, JobClientError>;
     async fn artifact(&self, id: &str) -> Result<Option<Artifact>, JobClientError>;
+    async fn execute_immediate(
+        &self,
+        kind: &str,
+        owner: &str,
+        payload: Value,
+    ) -> Result<Value, JobClientError>;
     fn kinds(&self) -> Vec<&'static str>;
 }

@@ -25,6 +25,8 @@ pub enum AgentError {
     Retryable(String),
     #[error("不可重试错误: {0}")]
     Terminal(String),
+    #[error("业务错误 {code}: {message}")]
+    Business { code: String, message: String },
 }
 
 pub trait ProgressReporter: Send + Sync {

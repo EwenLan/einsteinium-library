@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use elib_jobs::{Artifact, JobClientError, JobService, JobSubmission, JobSubscription, JobView};
+use serde_json::Value;
 
 use crate::AgentPlatform;
 
@@ -23,6 +24,16 @@ impl JobService for AgentPlatform {
 
     async fn artifact(&self, id: &str) -> Result<Option<Artifact>, JobClientError> {
         AgentPlatform::artifact(self, id).await
+    }
+
+    async fn execute_immediate(
+        &self,
+        kind: &str,
+        owner: &str,
+        payload: Value,
+    ) -> Result<Value, JobClientError> {
+        let output = AgentPlatform::execute_immediate(self, kind, owner, payload).await?;
+        Ok(output.result.unwrap_or(Value::Null))
     }
 
     fn kinds(&self) -> Vec<&'static str> {
