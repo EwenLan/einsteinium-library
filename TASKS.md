@@ -289,7 +289,7 @@
 | M11-06 | AcquisitionAgent | 采编 FSM；同 ISBN 资源锁；Provider 失败重试；兼容旧接口 | M11-05 | L | TODO |
 | M11-07 | Import/Maintenance Agent | 5 万行分批恢复；备份/清理；取消 | M11-06 | L | TODO |
 | M11-08 | 单二进制 `elib` + `elib mcp` | serve/mcp/admin 子命令；Harness 配置迁移；发布包一个可执行文件 | M11-02 | M | TODO |
-| M11-09 | Immediate Agent 模式 | 借出/归还/保留注册为同一 Agent（ExecutionMode::Immediate）；复用 FSM/effect；不持久化 job；p95 不高于当前同步路径预算 | M11-04 | M | DOING（已有 ImmediateCommands + 事务幂等；Agent 包装待补） |
+| M11-09 | Immediate Agent 模式 | 借出/归还/保留注册为同一 Agent（ExecutionMode::Immediate）；复用 FSM/effect；不持久化 job；p95 不高于当前同步路径预算 | M11-04 | M | DONE（API 已走 AgentPlatform::execute_immediate） |
 | M11-10 | DbService actor 与事务句柄 | typed DbCommand/oneshot；单写 lane；读池；事务只在 effect/Command 内；生命周期 FSM；背压/取消 | M11-04 | L | TODO |
 | M11-11 | Job 事件 SSE + MCP progress | 内存事件环形缓冲；SSE 心跳/终态；重启 404；MCP progress；工具最长 300s，超时返回 job_id 不自动取消；无轮询 | M11-03 | L | DOING（HTTP SSE/管理端已通；MCP 未接） |
 | M11-12 | 运行时加固：单实例锁/Immediate 闸门/命令幂等 | 单实例 `data/elib.lock`；独立 Immediate Worker/最大并发；强制 Idempotency-Key；DbWriter Immediate 优先 | M11-04 | L | DOING（锁/命令幂等/API 闸门已完成；DbWriter 优先级待补） |

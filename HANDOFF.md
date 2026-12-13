@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 17:45（Asia/Shanghai）
+> 最后更新：2026-12-13 18:25（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -291,6 +291,21 @@
 - `ImmediateGate`：默认 `immediate_max_inflight` 上限；获取许可 250ms 超时返回 503 `COMMAND_BUSY`；借出/归还/保留/释放接入。
 - 实测：第二个 serve 立即失败；serve 运行时 admin 也拒绝（需停 serve 做密码维护）；借还链路正常。
 - 74 个 Rust 测试通过；TASKS M11-12 更新为“锁/命令幂等/闸门已完成；DbWriter 优先级待补”。
+
+### 2.36 第三十六段：Immediate Agent 收编（2026-12-13）
+
+- `elib-agents` 新增 Borrow/Return/Reserve/Release 四个 Immediate Agent；`build_agents` 接收 `ImmediateCommands`。
+- API 借还保留改走 `JobService::execute_immediate`，不再直接调用 commands；错误经 `AgentError::Business` 映射为 `JobClientError::Immediate`。
+- 保留 SQLite 同事务幂等、ImmediateGate、单实例锁；实测借出/归还正常。
+- `docs/AGENT_PLATFORM_DESIGN.md` 25.3、TASKS M11-09 已更新为 DONE。
+- 下一项：DbWriter Immediate > Durable 优先级 / MCP 本地客户端。
+
+### 2.37 第三十七段：Immediate Agent 统一路径验证（2026-12-13）
+
+- 借出/归还/保留/释放已通过 `AgentPlatform::execute_immediate` 执行；API 不再直接调用 `ImmediateCommands`。
+- `ImmediateAgent` 包装 `ImmediateCommands`，`AgentError::Business` 映射为 `JobClientError::Immediate`；API 再映射回 404/409/422。
+- 手工验证借出/归还；75 个 Rust 测试（新增 Immediate 业务错误映射测试）。
+- 下一步：DbWriter 优先级、MCP 本地客户端、blocking 预创建池。
 
 ## 3. 需求结论（已确认）
 

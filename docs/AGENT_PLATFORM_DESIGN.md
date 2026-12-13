@@ -1339,7 +1339,7 @@ Job 提交 -> 内存队列 -> 内存 claim -> 内存状态机 -> 内存 effect �
 
 ### 24.2 第一版未实现
 
-- 借出/归还/保留已接入 `ImmediateCommands` + SQLite 同事务幂等，但尚未包成 `ExecutionMode::Immediate` Agent；
+- 借出/归还/保留已包装成 `ExecutionMode::Immediate` Agent，并接入 `AgentPlatform::execute_immediate`；
 - `command_idempotency` 已落库（Phase 1，仅成功响应）；
 - MCP 尚未改为 `elib serve` 本地客户端；
 - DbService actor、blocking 预创建池、worker_threads 自定义 RuntimeBuilder（单实例锁/Immediate 闸门/DbTransaction/命令幂等已落地）；
@@ -1394,15 +1394,22 @@ curl -k -b cookie -H "X-CSRF-Token: ..." -X POST \
 - Immediate 短事务有 `ImmediateGate`：默认上限 `immediate_max_inflight=4`，拿不到许可 250ms 后返回 503 `COMMAND_BUSY`；
 - `keep` 说明：锁文件常驻，锁随进程退出释放，不按 PID 删除。
 
-### 25.3 尚未完成
+### 25.3 Immediate Agent 已接入
 
-- `ImmediateCommands` 尚未包装成 `ExecutionMode::Immediate` Agent（当前是命令端口，不是 FSM Agent）；
+- `elib-agents` 新增 Borrow/Return/Reserve/Release 四个 `ExecutionMode::Immediate` Agent；
+- API 不再直接调用 `commands`，统一走 `JobService::execute_immediate`；
+- Agent 包装 `ImmediateCommands`，业务错误映射为 `AgentError::Business`；
+- `AgentPlatform` 执行同一套 descriptor/effect，不创建 Job；
+- API 仍保留 `ImmediateGate` 与命令幂等。
+
+### 25.4 尚未完成
+
 - DbWriter 的 Immediate > Durable 优先级队列；
 - 全 Repository 事务化；
 - 幂等表后台清理任务；
 - MCP 调用方必须遵守 Idempotency-Key（后续接入）。
 
-### 25.4 验证
+### 25.5 验证
 
 ```text
 borrow 同 key 两次 -> 同一 loan id，loans 只有一行
