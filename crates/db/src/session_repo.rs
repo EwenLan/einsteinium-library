@@ -1,16 +1,18 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use elib_app::{AuthRepositoryError, SessionRecord, SessionRepository};
-use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
+use sqlx::{Row, sqlite::SqliteRow};
+
+use crate::Database;
 
 #[derive(Clone)]
 pub struct SqliteSessionRepository {
-    pool: SqlitePool,
+    db: Database,
 }
 
 impl SqliteSessionRepository {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
@@ -31,7 +33,7 @@ impl SessionRepository for SqliteSessionRepository {
         .bind(session.created_at.to_rfc3339())
         .bind(session.last_seen_at.to_rfc3339())
         .bind(session.expires_at.to_rfc3339())
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await
         .map_err(db_error)?;
         Ok(())
@@ -49,7 +51,7 @@ impl SessionRepository for SqliteSessionRepository {
             "#,
         )
         .bind(token_hash)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -59,7 +61,7 @@ impl SessionRepository for SqliteSessionRepository {
     async fn delete(&self, id: &str) -> Result<(), AuthRepositoryError> {
         sqlx::query("DELETE FROM sessions WHERE id = ?")
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.db.pool())
             .await
             .map_err(db_error)?;
         Ok(())
@@ -68,7 +70,7 @@ impl SessionRepository for SqliteSessionRepository {
     async fn delete_by_user(&self, user_id: &str) -> Result<(), AuthRepositoryError> {
         sqlx::query("DELETE FROM sessions WHERE user_id = ?")
             .bind(user_id)
-            .execute(&self.pool)
+            .execute(self.db.pool())
             .await
             .map_err(db_error)?;
         Ok(())
@@ -78,7 +80,7 @@ impl SessionRepository for SqliteSessionRepository {
         sqlx::query("UPDATE sessions SET last_seen_at = ? WHERE id = ?")
             .bind(at.to_rfc3339())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.db.pool())
             .await
             .map_err(db_error)?;
         Ok(())

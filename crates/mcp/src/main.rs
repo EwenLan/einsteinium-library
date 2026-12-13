@@ -10,13 +10,10 @@ use std::time::Duration;
 use anyhow::Context;
 use clap::Parser;
 use elib_app::{BookRepository, CatalogService, MetadataCache, MetadataProvider, MetadataService};
-use elib_infra::{
-    DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SqliteBookRepository,
-    SqliteMetadataCache, SystemClock,
-};
+use elib_db::{Database, DatabaseOptions, SqliteBookRepository, SqliteMetadataCache};
+use elib_infra::{DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 #[path = "tools.rs"]
@@ -120,19 +117,19 @@ fn load_config() -> anyhow::Result<Config> {
 }
 
 async fn build_server(config: &Config) -> anyhow::Result<McpServer> {
-    let pool = open_pool(config).await?;
+    let db = open_db(config).await?;
     let timeout = Duration::from_secs(config.metadata.timeout_seconds);
     let direct = build_client(None, timeout)?;
     let proxied = build_client(config.metadata.proxy_url.as_deref(), timeout)?;
     let providers = build_providers(config, &direct, &proxied)?;
-    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(pool.clone()));
+    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(db.clone()));
     let metadata = Arc::new(MetadataService::new(
         providers,
         cache,
         Arc::new(SystemClock),
         chrono::Duration::days(config.metadata.cache_ttl_days),
     ));
-    let repository: Arc<dyn BookRepository> = Arc::new(SqliteBookRepository::new(pool));
+    let repository: Arc<dyn BookRepository> = Arc::new(SqliteBookRepository::new(db));
     let catalog = Arc::new(CatalogService::new(
         metadata,
         repository.clone(),
@@ -172,27 +169,11 @@ fn build_providers(
     Ok(providers)
 }
 
-async fn open_pool(config: &Config) -> anyhow::Result<sqlx::SqlitePool> {
-    let data_dir = PathBuf::from(&config.data.dir);
-    std::fs::create_dir_all(&data_dir)
-        .with_context(|| format!("创建数据目录 {} 失败", data_dir.display()))?;
-    let database_path = data_dir.join("elib.db");
-    let options = SqliteConnectOptions::new()
-        .filename(&database_path)
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal)
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5));
-    let pool = SqlitePoolOptions::new()
-        .max_connections(3)
-        .connect_with(options)
+async fn open_db(config: &Config) -> anyhow::Result<Database> {
+    let path = PathBuf::from(&config.data.dir).join("elib.db");
+    Database::open(DatabaseOptions::new(path))
         .await
-        .context("连接 SQLite 失败")?;
-    sqlx::migrate!("../../migrations")
-        .run(&pool)
-        .await
-        .context("执行数据库迁移失败")?;
-    Ok(pool)
+        .map_err(anyhow::Error::from)
 }
 
 fn build_client(proxy_url: Option<&str>, timeout: Duration) -> anyhow::Result<reqwest::Client> {

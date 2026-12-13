@@ -1,7 +1,7 @@
 # AGENTS.md — 工程契约与 Agent 协作指南
 
 > 本仓库可能长期由 AI Agent 迭代开发。本文件是**硬性工程契约**：定义技术栈、分层、命令、测试、安全与文档纪律。
-> 版本：0.11 · 更新：2026-12-13 · 状态：**标签权限 + 馆藏计数 + 扫码采编/编辑 + 借还/保留 + 导出/QR/MCP 可运行，v1 完整业务未实现**
+> 版本：0.12 · 更新：2026-12-13 · 状态：**标签权限 + 馆藏计数 + 扫码采编/编辑 + 借还/保留 + 导出/QR/MCP 可运行，v1 完整业务未实现**
 
 ## 1. 指令优先级
 
@@ -36,6 +36,7 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 - 已落地**可运行的标签权限馆藏管理系统**：Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP stdio server；`pnpm start` 可启动。
 - 已实现：Cargo workspace（domain/app/infra/api/server/mcp）、启动目录 `config.toml`、Provider 链、SQLite 迁移、ISBN 校验（含附加码/附加二维码过滤）、书目查询/录入、Argon2id、会话/CSRF、**多权限标签**（admin/librarian/book_manager/reader 可组合，admin 仅账号管理）、账号创建/编辑/重置密码/软删除/标签编辑、馆藏计数、扫码采编、重复 ISBN 确认、增/减馆藏二次确认、下架、借出/归还/保留/释放、书目类型标签与按标签搜索、图书馆员编辑书目元数据、Excel 全量导出、桌面 3 秒实时动态、登录页/顶栏手机端二维码、MCP 书目工具 + Harness SKILL、HTTPS 自签 CA。
 - **尚未实现**：副本/馆藏码/位置（目前用书目计数表达多册）、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、SSE/WebSocket（当前轮询）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
+- **数据库边界**：所有 SQLite 打开、迁移、连接池与 SQL 仓库都在 `elib-db`；`elib-server`/`elib-mcp`/`elib-api`/`elib-infra` 不再直接依赖 `sqlx` 或创建 `SqlitePool`。
 - **运行时演进方向**：单程序 `elib`（serve/mcp/admin）、固定线程与 Worker、持久化 Job、Agent + FSM；设计见 `docs/RUNTIME_ARCHITECTURE.md`，当前实现仍是同步 handler 模型，迁移按 `TASKS.md` M11 执行。
 - 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（Windows 发行打包）、`pnpm package:unix`（macOS/Linux 发行打包）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`。其余命令是目标契约，随 M1+ 落地。
 - 严禁在 README、HANDOFF 或提交信息中把未实现功能描述为已可用。
@@ -119,8 +120,9 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 
 ```
 elib-api ──> elib-app ──> elib-domain
+elib-db ──> elib-app / elib-domain
 elib-infra ──> elib-app / elib-domain
-elib-server ──> elib-api / elib-infra
+elib-server ──> elib-api / elib-db / elib-infra
 elib-tools ──> 任意（仅工具）
 ```
 
@@ -128,7 +130,8 @@ elib-tools ──> 任意（仅工具）
 
 - `elib-domain`：实体、值对象、业务规则、领域错误。**禁止**依赖 axum/sqlx/reqwest/文件系统/时钟。
 - `elib-app`：用例（checkout、return、import…）与端口 trait（Repository、Clock、MetadataProvider、UnitOfWork）。不依赖具体实现。
-- `elib-infra`：sqlx 仓储、SQLite 事务、HTTP 书目 Provider、文件备份。实现 `elib-app` 的端口。
+- `elib-db`：唯一允许依赖 `sqlx` 的层；持有 `SqlitePool`、打开数据库、执行迁移，并实现所有 SQLite Repository trait。其他 crate 只能通过异步 Repository trait 或 `Database` 句柄访问数据库。
+- `elib-infra`：HTTP 书目 Provider、封面抓取、Argon2、时钟等非数据库适配；禁止引入 `sqlx`。
 - `elib-api`：HTTP 路由、认证中间件、DTO 映射、OpenAPI。**不写业务规则**，不直接持有 `sqlx` 查询。
 - `elib-server`：配置、启动、静态资源、TLS、CLI、优雅停机。
 - 事务边界在 `elib-app`，通过 `UnitOfWork` 执行；禁止在 handler 中拼多个仓储写操作。
@@ -141,6 +144,7 @@ elib-tools ──> 任意（仅工具）
 - 迁移只前进：`migrations/YYYYMMDDHHMMSS_*.sql`，已应用的迁移**不得修改**。
 - 变更采用 expand → migrate → contract；新增 `NOT NULL` 列必须先回填，5 万行回填必须分批（每批 ≤ 500）。
 - 软删除：`books` / `items` / `loans` / `borrowers` / `users` 禁止物理删除；用状态字段（`withdrawn`、`inactive`）。`sessions` 与过期 `idempotency_keys` 允许清理。
+- 数据库访问边界：除 `elib-db` 外，任何 crate 不得 `use sqlx`、创建 `SqlitePool` 或自行执行迁移；`elib-db` 的 SQL 也不得被 API 层直接调用。
 - 所有写操作必须与 `audit_logs` 在同一事务提交（由 UnitOfWork 统一做，避免遗漏；当前尚未写入审计）。
 - 馆藏计数不变量：`total_copies = available_copies + borrowed_copies + reserved_copies`，任何操作不得为负；借出/归还/保留/释放由 SQLite 触发器维护，禁止直接改计数绕过。
 - 权限是标签并集：`user_tags` 多行；`admin` 标签只授予账号管理，`librarian` 采编/编辑/导出/查询，`book_manager` 借还/保留/导出/查询，`reader` 只查询。不得用前端隐藏代替服务端校验。

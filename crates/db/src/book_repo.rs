@@ -3,14 +3,16 @@ use elib_app::{BookRepository, RepositoryError};
 use elib_domain::{Book, BookStatus};
 use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
 
+use crate::Database;
+
 #[derive(Clone)]
 pub struct SqliteBookRepository {
-    pool: SqlitePool,
+    db: Database,
 }
 
 impl SqliteBookRepository {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
@@ -80,7 +82,7 @@ impl BookRepository for SqliteBookRepository {
             "#,
         )
         .bind(isbn13)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -101,7 +103,7 @@ impl BookRepository for SqliteBookRepository {
             "#,
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -134,7 +136,7 @@ impl BookRepository for SqliteBookRepository {
         .bind(&book.source)
         .bind(&book.created_at)
         .bind(&book.created_at)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await;
 
         match result {
@@ -162,7 +164,7 @@ impl BookRepository for SqliteBookRepository {
             "#,
         )
         .bind(i64::from(limit))
-        .fetch_all(&self.pool)
+        .fetch_all(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -177,7 +179,7 @@ impl BookRepository for SqliteBookRepository {
     ) -> Result<Vec<Book>, RepositoryError> {
         let pattern = search_pattern(query);
         let tag_filter = tag.unwrap_or("");
-        let rows = fetch_search_rows(&self.pool, &pattern, tag_filter, limit).await?;
+        let rows = fetch_search_rows(self.db.pool(), &pattern, tag_filter, limit).await?;
         rows.iter().map(row_to_book).collect()
     }
 
@@ -195,7 +197,7 @@ impl BookRepository for SqliteBookRepository {
             ORDER BY created_at DESC
             "#,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -204,7 +206,7 @@ impl BookRepository for SqliteBookRepository {
 
     async fn list_tags(&self) -> Result<Vec<String>, RepositoryError> {
         let rows = sqlx::query("SELECT DISTINCT tag FROM book_tags ORDER BY tag ASC")
-            .fetch_all(&self.pool)
+            .fetch_all(self.db.pool())
             .await
             .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -219,7 +221,7 @@ impl BookRepository for SqliteBookRepository {
     async fn update_metadata(&self, book: &Book) -> Result<(), RepositoryError> {
         let authors_json = serde_json::to_string(&book.authors)
             .map_err(|error| RepositoryError::Database(error.to_string()))?;
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let mut tx = self.db.pool().begin().await.map_err(db_error)?;
 
         let result = sqlx::query(
             r#"
@@ -278,7 +280,7 @@ impl BookRepository for SqliteBookRepository {
         )
         .bind(updated_at)
         .bind(id)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -299,7 +301,7 @@ impl BookRepository for SqliteBookRepository {
             "#,
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -324,7 +326,7 @@ impl BookRepository for SqliteBookRepository {
         )
         .bind(updated_at)
         .bind(id)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 
@@ -347,7 +349,7 @@ impl BookRepository for SqliteBookRepository {
         )
         .bind(updated_at)
         .bind(id)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await
         .map_err(|error| RepositoryError::Database(error.to_string()))?;
 

@@ -1,17 +1,17 @@
+use crate::Database;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use elib_app::{CacheError, CachedMetadata, MetadataCache};
 use elib_domain::BookMetadata;
-use sqlx::SqlitePool;
 
 #[derive(Clone)]
 pub struct SqliteMetadataCache {
-    pool: SqlitePool,
+    db: Database,
 }
 
 impl SqliteMetadataCache {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
@@ -21,7 +21,7 @@ impl MetadataCache for SqliteMetadataCache {
         let row: Option<(String, String)> =
             sqlx::query_as("SELECT payload_json, fetched_at FROM metadata_cache WHERE isbn13 = ?")
                 .bind(isbn13)
-                .fetch_optional(&self.pool)
+                .fetch_optional(self.db.pool())
                 .await
                 .map_err(|error| CacheError::Read(error.to_string()))?;
 
@@ -56,7 +56,7 @@ impl MetadataCache for SqliteMetadataCache {
         .bind(payload)
         .bind(&book.source)
         .bind(fetched_at.to_rfc3339())
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await
         .map_err(|error| CacheError::Write(error.to_string()))?;
 

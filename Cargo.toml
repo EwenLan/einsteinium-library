@@ -4,6 +4,7 @@ members = [
     "crates/domain",
     "crates/app",
     "crates/infra",
+    "crates/db",
     "crates/api",
     "crates/server",
     "crates/mcp",
@@ -19,6 +20,7 @@ rust-version = "1.94"
 elib-domain = { path = "crates/domain" }
 elib-app = { path = "crates/app" }
 elib-infra = { path = "crates/infra" }
+elib-db = { path = "crates/db" }
 elib-api = { path = "crates/api" }
 
 anyhow = "1"

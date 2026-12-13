@@ -11,25 +11,27 @@ use elib_app::{
     AuthService, CatalogService, CoverFetcher, LoanService, MetadataCache, MetadataProvider,
     MetadataService, ReservationService,
 };
+use elib_db::{
+    Database, SqliteBookRepository, SqliteLoanRepository, SqliteMetadataCache,
+    SqliteReservationRepository,
+};
 use elib_infra::{
-    CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SqliteBookRepository,
-    SqliteLoanRepository, SqliteMetadataCache, SqliteReservationRepository, SystemClock,
+    CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock,
 };
 
 use crate::config::Config;
 use crate::{
     ServeArgs, banner, build_auth_service, build_http_client, build_router, certgen, embed,
-    firewall, mask_proxy_url, net, open_pool, resolve_config_path,
+    firewall, mask_proxy_url, net, open_db, resolve_config_path,
 };
 
 pub(crate) async fn serve(args: ServeArgs, home: &embed::RuntimeHome) -> anyhow::Result<()> {
     let config = Config::load(&resolve_config_path(&args.config))?;
-    let pool = open_pool(&config).await?;
+    let db = open_db(&config).await?;
     let (direct_client, proxied_client) = build_clients(&config)?;
     log_proxy(&config);
     let providers = build_providers(&config, &direct_client, &proxied_client)?;
-    let services =
-        build_services(&config, &pool, providers, direct_client, &proxied_client).await?;
+    let services = build_services(&config, &db, providers, direct_client, &proxied_client).await?;
     let bootstrapped = services.bootstrapped;
     let tls = certgen::prepare(&config)?;
     log_tls(&config, &tls);
@@ -115,12 +117,12 @@ struct RuntimeServices {
 
 async fn build_services(
     config: &Config,
-    pool: &sqlx::SqlitePool,
+    db: &Database,
     providers: Vec<Arc<dyn MetadataProvider>>,
     direct_client: reqwest::Client,
     proxied_client: &reqwest::Client,
 ) -> anyhow::Result<RuntimeServices> {
-    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(pool.clone()));
+    let cache: Arc<dyn MetadataCache> = Arc::new(SqliteMetadataCache::new(db.clone()));
     let metadata = Arc::new(MetadataService::new(
         providers,
         cache,
@@ -129,23 +131,23 @@ async fn build_services(
     ));
     let covers: Arc<dyn CoverFetcher> =
         Arc::new(CoverService::new(direct_client, proxied_client.clone()));
-    let book_repository = Arc::new(SqliteBookRepository::new(pool.clone()));
+    let book_repository = Arc::new(SqliteBookRepository::new(db.clone()));
     let catalog = Arc::new(CatalogService::new(
         metadata.clone(),
         book_repository.clone(),
         Arc::new(SystemClock),
     ));
     let loans = Arc::new(LoanService::new(
-        Arc::new(SqliteLoanRepository::new(pool.clone())),
+        Arc::new(SqliteLoanRepository::new(db.clone())),
         book_repository.clone(),
         Arc::new(SystemClock),
     ));
     let reservations = Arc::new(ReservationService::new(
-        Arc::new(SqliteReservationRepository::new(pool.clone())),
+        Arc::new(SqliteReservationRepository::new(db.clone())),
         book_repository,
         Arc::new(SystemClock),
     ));
-    let auth = build_auth_service(pool);
+    let auth = build_auth_service(db);
     let bootstrapped = embed::bootstrap_admin_if_needed(&auth).await?;
     Ok(RuntimeServices {
         metadata,

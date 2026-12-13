@@ -2,16 +2,18 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use elib_app::{LoanRepository, LoanRepositoryError};
 use elib_domain::{Loan, LoanStatus};
-use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
+use sqlx::{Row, sqlite::SqliteRow};
+
+use crate::Database;
 
 #[derive(Clone)]
 pub struct SqliteLoanRepository {
-    pool: SqlitePool,
+    db: Database,
 }
 
 impl SqliteLoanRepository {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
@@ -36,7 +38,7 @@ impl LoanRepository for SqliteLoanRepository {
         .bind(&loan.operator_id)
         .bind(&loan.return_operator_id)
         .bind(&loan.created_at)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await;
 
         match result {
@@ -61,7 +63,7 @@ impl LoanRepository for SqliteLoanRepository {
             "#,
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -84,7 +86,7 @@ impl LoanRepository for SqliteLoanRepository {
         .bind(returned_at.to_rfc3339())
         .bind(operator_id)
         .bind(id)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -101,7 +103,7 @@ impl LoanRepository for SqliteLoanRepository {
             ORDER BY borrowed_at DESC
             "#,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(self.db.pool())
         .await
         .map_err(db_error)?;
 

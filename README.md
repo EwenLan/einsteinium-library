@@ -199,7 +199,8 @@ cargo build -p elib-mcp
 crates/
   domain/       ISBN、书目/馆藏计数/标签、用户标签、借阅、保留模型（无 I/O）
   app/          采编/认证/借阅/保留/Excel 用例 + 端口
-  infra/        SQLite 仓储、Provider、封面抓取、Argon2
+  db/           SQLite 打开/迁移/连接池/全部 Repository（唯一 sqlx 层）
+  infra/        Provider、封面抓取、Argon2
   api/          axum 路由、标签权限提取器、problem+json
   server/       配置、TLS、静态资源、CLI
   mcp/          只读/采编/编辑的 stdio MCP server

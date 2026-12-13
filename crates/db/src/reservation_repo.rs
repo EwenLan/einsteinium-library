@@ -2,16 +2,18 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use elib_app::{ReservationRepository, ReservationRepositoryError};
 use elib_domain::{Reservation, ReservationStatus};
-use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
+use sqlx::{Row, sqlite::SqliteRow};
+
+use crate::Database;
 
 #[derive(Clone)]
 pub struct SqliteReservationRepository {
-    pool: SqlitePool,
+    db: Database,
 }
 
 impl SqliteReservationRepository {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 }
 
@@ -35,7 +37,7 @@ impl ReservationRepository for SqliteReservationRepository {
         .bind(&reservation.operator_id)
         .bind(&reservation.release_operator_id)
         .bind(&reservation.created_at)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await;
 
         match result {
@@ -63,7 +65,7 @@ impl ReservationRepository for SqliteReservationRepository {
             "#,
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -86,7 +88,7 @@ impl ReservationRepository for SqliteReservationRepository {
         .bind(released_at.to_rfc3339())
         .bind(operator_id)
         .bind(id)
-        .execute(&self.pool)
+        .execute(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -103,7 +105,7 @@ impl ReservationRepository for SqliteReservationRepository {
             ORDER BY reserved_at DESC
             "#,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(self.db.pool())
         .await
         .map_err(db_error)?;
 

@@ -2,22 +2,24 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use elib_app::{AuthRepositoryError, StoredUser, UserRepository};
 use elib_domain::{Role, User, UserStatus};
-use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
+use sqlx::{Row, sqlite::SqliteRow};
+
+use crate::Database;
 
 #[derive(Clone)]
 pub struct SqliteUserRepository {
-    pool: SqlitePool,
+    db: Database,
 }
 
 impl SqliteUserRepository {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(db: Database) -> Self {
+        Self { db }
     }
 
     async fn load_tags(&self, user_id: &str) -> Result<Vec<Role>, AuthRepositoryError> {
         let rows = sqlx::query("SELECT tag FROM user_tags WHERE user_id = ? ORDER BY tag")
             .bind(user_id)
-            .fetch_all(&self.pool)
+            .fetch_all(self.db.pool())
             .await
             .map_err(db_error)?;
 
@@ -61,7 +63,7 @@ impl UserRepository for SqliteUserRepository {
             "#,
         )
         .bind(username)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -81,7 +83,7 @@ impl UserRepository for SqliteUserRepository {
             "#,
         )
         .bind(id)
-        .fetch_optional(&self.pool)
+        .fetch_optional(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -101,7 +103,7 @@ impl UserRepository for SqliteUserRepository {
             ORDER BY created_at DESC
             "#,
         )
-        .fetch_all(&self.pool)
+        .fetch_all(self.db.pool())
         .await
         .map_err(db_error)?;
 
@@ -122,7 +124,7 @@ impl UserRepository for SqliteUserRepository {
     }
 
     async fn insert(&self, user: &User, password_hash: &str) -> Result<(), AuthRepositoryError> {
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let mut tx = self.db.pool().begin().await.map_err(db_error)?;
         let primary = user.primary_role_str();
 
         let result = sqlx::query(
@@ -177,7 +179,7 @@ impl UserRepository for SqliteUserRepository {
                 "至少需要一个权限标签".to_string(),
             ));
         };
-        let mut tx = self.pool.begin().await.map_err(db_error)?;
+        let mut tx = self.db.pool().begin().await.map_err(db_error)?;
 
         let result = sqlx::query("UPDATE users SET role = ?, updated_at = ? WHERE id = ?")
             .bind(primary.as_str())
@@ -216,7 +218,7 @@ impl UserRepository for SqliteUserRepository {
             .bind(display_name)
             .bind(updated_at.to_rfc3339())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.db.pool())
             .await
             .map_err(db_error)?;
         ensure_updated(result.rows_affected())
@@ -232,7 +234,7 @@ impl UserRepository for SqliteUserRepository {
             .bind(status.as_str())
             .bind(updated_at.to_rfc3339())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.db.pool())
             .await
             .map_err(db_error)?;
         ensure_updated(result.rows_affected())
@@ -248,7 +250,7 @@ impl UserRepository for SqliteUserRepository {
             .bind(password_hash)
             .bind(updated_at.to_rfc3339())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.db.pool())
             .await
             .map_err(db_error)?;
         ensure_updated(result.rows_affected())
@@ -263,7 +265,7 @@ impl UserRepository for SqliteUserRepository {
             sqlx::query("UPDATE users SET status = 'disabled', updated_at = ? WHERE id = ?")
                 .bind(updated_at.to_rfc3339())
                 .bind(id)
-                .execute(&self.pool)
+                .execute(self.db.pool())
                 .await
                 .map_err(db_error)?;
         ensure_updated(result.rows_affected())
@@ -278,7 +280,7 @@ impl UserRepository for SqliteUserRepository {
             .bind(at.to_rfc3339())
             .bind(at.to_rfc3339())
             .bind(id)
-            .execute(&self.pool)
+            .execute(self.db.pool())
             .await
             .map_err(db_error)?;
         Ok(())

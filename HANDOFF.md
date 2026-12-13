@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 12:15（Asia/Shanghai）
+> 最后更新：2026-12-13 12:40（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -179,6 +179,14 @@
 - 新增 [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md)：单程序 `elib`（serve/mcp/admin）、多 crate 模块、固定 tokio 线程/blocking 上限/Agent worker、有界 Job 队列、租约与恢复、SQLite 单写协调、Agent + FSM、迁移阶段与验收。
 - 新增 ADR-055（Proposed）：固定线程运行时 + 持久化 Job + Agent/FSM；待拍板默认线程数、采编是否强制异步、jobs 持久化、单写延迟取舍、MCP 过渡期。
 - `AGENTS.md` 第 4 节、`DESIGN.md` 3.1.1、`TASKS.md` M11 已同步；当前代码仍是同步 handler 模型，M11 尚未实现，不得在 README 中描述为已可用。
+
+### 2.20 第二十段：SQLite 访问模块 `elib-db`（2026-12-13）
+
+- 新建 `crates/db`（`elib-db`）：`Database` 唯一持有 `SqlitePool`、唯一执行迁移；`DatabaseOptions` 提供异步打开。
+- 将 `book_repo`/`user_repo`/`session_repo`/`loan_repo`/`reservation_repo`/`sqlite_cache` 全部迁入 `elib-db`；`elib-infra` 删除 sqlx 依赖与 Repository 导出。
+- `elib-server`、`elib-mcp` 改用 `Database::open` 和异步 Repository trait；不再各自 `open_pool`/`sqlx::migrate!`。
+- 边界规则写入 `AGENTS.md`：除 `elib-db` 外禁止 `use sqlx`、创建 `SqlitePool`、自行迁移；`DESIGN.md` 模块图、`docs/RUNTIME_ARCHITECTURE.md`、ADR-056、TASKS M10-14 已同步。
+- 验证：`cargo check --workspace`、`cargo clippy -D warnings`、61 个 Rust 测试通过；`elib-db` 内 SQL 仓库文件均 ≤500 行。
 
 ## 3. 需求结论（已确认）
 

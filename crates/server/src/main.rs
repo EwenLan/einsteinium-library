@@ -17,10 +17,9 @@ use axum::{Router, response::Html, routing::get};
 use clap::{Args, Parser, Subcommand};
 use elib_api::ApiState;
 use elib_app::AuthService;
-use elib_infra::{
-    Argon2PasswordHasher, SqliteSessionRepository, SqliteUserRepository, SystemClock,
-};
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
+use elib_db::{Database, DatabaseOptions};
+use elib_db::{SqliteSessionRepository, SqliteUserRepository};
+use elib_infra::{Argon2PasswordHasher, SystemClock};
 use tower_http::services::{ServeDir, ServeFile};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
@@ -207,37 +206,21 @@ fn mobileconfig_download_route(config: &Config) -> axum::routing::MethodRouter {
 const DB_BUSY_TIMEOUT_SECONDS: u64 = 5;
 const DB_MAX_CONNECTIONS: u32 = 5;
 
-async fn open_pool(config: &Config) -> anyhow::Result<sqlx::SqlitePool> {
-    let data_dir = PathBuf::from(&config.data.dir);
-    std::fs::create_dir_all(&data_dir)
-        .with_context(|| format!("创建数据目录 {} 失败", data_dir.display()))?;
-
-    let database_path = data_dir.join("elib.db");
-    let connect_options = SqliteConnectOptions::new()
-        .filename(&database_path)
-        .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal)
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(DB_BUSY_TIMEOUT_SECONDS));
-
-    let pool = SqlitePoolOptions::new()
-        .max_connections(DB_MAX_CONNECTIONS)
-        .connect_with(connect_options)
-        .await
-        .context("连接 SQLite 失败")?;
-
-    sqlx::migrate!("../../migrations")
-        .run(&pool)
-        .await
-        .context("执行数据库迁移失败")?;
-
-    Ok(pool)
+async fn open_db(config: &Config) -> anyhow::Result<Database> {
+    let path = PathBuf::from(&config.data.dir).join("elib.db");
+    Database::open(
+        DatabaseOptions::new(path)
+            .max_connections(DB_MAX_CONNECTIONS)
+            .busy_timeout(Duration::from_secs(DB_BUSY_TIMEOUT_SECONDS)),
+    )
+    .await
+    .context("打开数据库失败")
 }
 
-fn build_auth_service(pool: &sqlx::SqlitePool) -> Arc<AuthService> {
+fn build_auth_service(db: &Database) -> Arc<AuthService> {
     Arc::new(AuthService::new(
-        Arc::new(SqliteUserRepository::new(pool.clone())),
-        Arc::new(SqliteSessionRepository::new(pool.clone())),
+        Arc::new(SqliteUserRepository::new(db.clone())),
+        Arc::new(SqliteSessionRepository::new(db.clone())),
         Arc::new(Argon2PasswordHasher::new()),
         Arc::new(SystemClock),
     ))
@@ -245,8 +228,8 @@ fn build_auth_service(pool: &sqlx::SqlitePool) -> Arc<AuthService> {
 
 async fn admin(args: AdminArgs) -> anyhow::Result<()> {
     let config = Config::load(&resolve_config_path(&args.config))?;
-    let pool = open_pool(&config).await?;
-    let auth = build_auth_service(&pool);
+    let db = open_db(&config).await?;
+    let auth = build_auth_service(&db);
 
     match args.command {
         AdminCommand::Create {
@@ -337,7 +320,7 @@ mod tests {
     use super::*;
 
     /// 独立临时库 + 真实迁移：验证“空库自动建号、之后幂等、初始口令可登录”。
-    async fn temp_pool() -> anyhow::Result<(sqlx::SqlitePool, PathBuf)> {
+    async fn temp_db() -> anyhow::Result<(Database, PathBuf)> {
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|value| value.as_nanos())
@@ -346,24 +329,15 @@ mod tests {
         let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../../target/elib-test-tmp")
             .join(format!("bootstrap-{}-{stamp}", std::process::id()));
-        std::fs::create_dir_all(&dir)?;
-        let options = SqliteConnectOptions::new()
-            .filename(dir.join("elib.db"))
-            .create_if_missing(true)
-            .journal_mode(SqliteJournalMode::Wal)
-            .foreign_keys(true);
-        let pool = SqlitePoolOptions::new()
-            .max_connections(2)
-            .connect_with(options)
-            .await?;
-        sqlx::migrate!("../../migrations").run(&pool).await?;
-        Ok((pool, dir))
+        let db =
+            Database::open(DatabaseOptions::new(dir.join("elib.db")).max_connections(2)).await?;
+        Ok((db, dir))
     }
 
     #[tokio::test]
     async fn bootstrap_admin_only_runs_on_empty_database() {
-        let (pool, dir) = temp_pool().await.expect("准备测试库失败");
-        let auth = build_auth_service(&pool);
+        let (db, dir) = temp_db().await.expect("准备测试库失败");
+        let auth = build_auth_service(&db);
 
         let created = auth.bootstrap_admin().await.expect("空库应创建初始管理员");
         assert!(created.is_some(), "空库首次启动必须创建管理员");
@@ -386,7 +360,7 @@ mod tests {
                 .contains(&elib_domain::Role::Admin)
         );
 
-        pool.close().await;
+        db.close().await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

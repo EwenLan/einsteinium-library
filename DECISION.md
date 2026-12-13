@@ -56,6 +56,7 @@
 | ADR-046 | 受限书目 MCP server + Harness SKILL | Accepted |
 | ADR-047 | Google Books 使用项目 API key，无 key 不保证配额 | Accepted |
 | ADR-055 | 单程序固定线程运行时 + 持久化 Job + Agent/FSM | Proposed |
+| ADR-056 | SQLite 访问集中到 elib-db，其他 crate 禁止 sqlx | Accepted |
 
 ---
 
@@ -906,3 +907,21 @@
   - 动态线程/worker 扩缩容：与“固定线程数”要求冲突，且 SQLite 写竞争不可控。
   - 直接把 SQLite 换成 PostgreSQL：超出当前单机边界。
 - **待拍板**：固定线程默认值、采编是否强制异步、jobs 是否持久化、单写延迟取舍、`elib-mcp` 过渡期。
+---
+
+## ADR-056 SQLite 访问集中到 elib-db，其他 crate 禁止 sqlx
+
+- **状态**：Accepted
+- **日期**：2026-12-13
+- **背景**：SQLite 连接、迁移、Repository SQL 原先分散在 `elib-infra`，`elib-server` 与 `elib-mcp` 各自打开连接池、执行迁移；新增 Worker/多进程使用时容易产生连接数、迁移版本和锁竞争不一致。
+- **决策**：
+  - 新建 `elib-db` crate，唯一持有 `SqlitePool`、唯一执行迁移；
+  - 所有 SQLite Repository（book/user/session/loan/reservation/metadata cache）迁入该 crate；
+  - `elib-server`/`elib-mcp` 只通过 `Database::open(DatabaseOptions)` 和异步 Repository trait 访问数据库；
+  - `elib-infra`、`elib-api`、`elib-app` 禁止依赖 `sqlx`/创建 `SqlitePool`；
+  - 未来 JobStore/单写协调器也放入 `elib-db`。
+- **后果**：
+  - 数据库连接与迁移只有一个入口；MCP 与服务共用同一实现；
+  - `elib-infra` 只保留 Provider/封面/Argon2/时钟；
+  - 新增数据库能力必须在 `elib-db` 实现，不能从 API server 绕过。
+- **被否方案**：各 bin 各自 open/migrate（当前问题）；把 Repository 留在 infra 但只抽 pool（边界不彻底）；引入外部 DB（超出单机目标）。

@@ -1,6 +1,6 @@
 # DESIGN.md — 系统结构与算法设计
 
-> 版本：0.8 · 2026-12-13 · 对应 `AGENTS.md` v0.10
+> 版本：0.9 · 2026-12-13 · 对应 `AGENTS.md` v0.12
 > 本文描述**目标架构**；扫码、书目录入、多权限标签与多册计数借还已实现（见 `TASKS.md` 的初始功能纵切片），v1 完整业务尚未实现。
 
 ## 1. 目标与非目标
@@ -84,18 +84,22 @@ flowchart TB
     DOM["elib-domain<br/>实体 / 规则 / 错误"]
   end
   subgraph Adapters["适配层"]
-    INFRA["elib-infra<br/>sqlx / Provider / 备份"]
+    DB["elib-db<br/>SqlitePool / 迁移 / Repository"]
+    INFRA["elib-infra<br/>Provider / 封面 / Argon2 / 时钟"]
     SRV["elib-server<br/>配置 / TLS / 静态资源 / CLI"]
   end
   WEB --> API
   API --> APP
   APP --> DOM
+  DB --> APP
+  DB --> DOM
   INFRA --> APP
   SRV --> API
+  SRV --> DB
   SRV --> INFRA
 ```
 
-依赖规则由 `AGENTS.md` 第 8 节强制：`domain` 无 I/O，`app` 不依赖具体实现，`api` 不写 SQL。
+依赖规则由 `AGENTS.md` 第 8 节强制：`domain` 无 I/O，`app` 不依赖具体实现，`api` 不写 SQL；所有 SQLite 访问集中在 `elib-db`。
 
 ### 3.3 关键设计取向
 

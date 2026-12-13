@@ -60,7 +60,8 @@ elib (single OS process)
 | `elib-app` | 现有用例、应用端口、事务边界；新增 `JobService` 提交/查询 | domain/jobs |
 | `elib-agents`（新） | Acquisition/Export/Import/Maintenance Agent 与 FSM 转移表；不直接持有 sqlx | jobs/app/domain |
 | `elib-runtime`（新） | RuntimeBuilder、固定线程配置、WorkerPool、Scheduler、Shutdown、指标 | jobs |
-| `elib-infra` | SQLite 仓储、单写协调器、Provider、缓存、`SqliteJobStore` | app/jobs/domain |
+| `elib-db`（已落地） | 唯一 SQLite 池/迁移入口；全部 Repository 与未来 `SqliteJobStore`/单写协调器 | app/jobs/domain |
+| `elib-infra` | Provider、封面、Argon2、时钟；禁止引入 sqlx | app/jobs/domain |
 | `elib-api` | axum 路由、认证、DTO、`JobService` 提交/查询、202 响应 | app/jobs |
 | `elib-server` | CLI、配置、TLS、静态资源、组装 Runtime/Agents/Infra、`mcp` 子命令 | 全部 |
 
@@ -72,6 +73,7 @@ elib-api ──> elib-app ──> elib-domain
                  └──> elib-jobs ┘
 elib-agents ──> elib-app / elib-jobs / elib-domain
 elib-runtime ─> elib-jobs
+elib-db ─────> elib-app / elib-jobs / elib-domain
 elib-infra ──> elib-app / elib-jobs / elib-domain
 elib-server ─> 全部
 ```
@@ -80,6 +82,7 @@ elib-server ─> 全部
 
 - `elib-api` 直接 `tokio::spawn` 长任务；
 - `elib-agents` 直接写 SQL；
+- 除 `elib-db` 外任何 crate `use sqlx`；
 - `elib-runtime` 依赖 `elib-infra`（由 server 注入）；
 - 在 handler 内创建无界通道或无限并发。
 
