@@ -611,7 +611,7 @@ elib mcp    ── stdio protocol adapter only
 
 ## 17. Job 状态主动推送（SSE，不轮询）
 
-### 17.1 选型：SSE 而不是 WebSocket
+### 17.1 选型：SSE 而不是 WebSocket（已确认）
 
 推荐 **Server-Sent Events（SSE）** 作为 Job 状态的主动推送通道：
 
@@ -699,9 +699,13 @@ pub struct JobEvent {
 3. 把事件转换成 MCP `notifications/progress`（若客户端提供 `progressToken`）；
 4. 终态时返回正常 MCP tool result；
 5. 客户端取消时调用 `POST /jobs/{id}/cancel`；
-6. MCP 工具调用设置最大等待时间（例如 5 分钟），超时返回 `job_id` + `timed_out`，而不是无限挂起。
+6. MCP 工具调用设置最大等待时间 **5 分钟（300 秒）**，超时返回 `job_id` + `state` + `timed_out:true`，而不是无限挂起；
+7. 超时**不自动取消** Job：工具返回后 Job 继续运行，调用方如需停止必须显式调用 `POST /jobs/{id}/cancel`；
+8. 超时后 MCP 关闭 SSE 连接，避免占用；后续可通过 job 快照/重新订阅获取结果。
 
 如果 MCP 客户端不支持 progress notification，仍然可以等待终态事件；**不需要轮询**。
+
+MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟的作业，工具会返回 `job_id`，由调用方用 SSE 继续跟踪或取消。
 
 ### 17.7 前端
 

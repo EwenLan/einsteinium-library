@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 13:50（Asia/Shanghai）
+> 最后更新：2026-12-13 14:05（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -219,6 +219,12 @@
 - 用户确认：接受 DbService actor、MCP 作为 elib serve 本地 HTTP 客户端、固定线程允许配置覆盖；询问不轮询的主动方式。
 - 新增 `docs/AGENT_PLATFORM_DESIGN.md` 第 17 节：Job SSE（`GET /jobs/{id}/events`）、`job_events` 事务写入、Last-Event-ID 重放、心跳、终态关闭、慢客户端 resync；MCP 将 SSE 转 `notifications/progress`，不轮询。
 - 新增 ADR-059（Proposed）、TASKS M11-11；未实现代码。
+
+### 2.26 第二十六段：确认 SSE 与 MCP 等待上限（2026-12-13）
+
+- 用户确认：Job 状态推送采用 SSE；MCP 工具调用最长等待 5 分钟（300 秒）。
+- ADR-059 改为 Accepted；`docs/AGENT_PLATFORM_DESIGN.md` 17.6 明确超时返回 `job_id/state/timed_out`，不自动取消 Job，关闭 SSE，后续可重订阅或取消。
+- `TASKS.md` M11-11 验收补充 300s 上限；未实现代码。
 
 ## 3. 需求结论（已确认）
 
