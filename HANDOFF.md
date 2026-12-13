@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 13:05（Asia/Shanghai）
+> 最后更新：2026-12-13 13:15（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -200,6 +200,13 @@
 - 明确借出/归还/保留不走 Job：它们是短、强一致、需要立即返回业务冲突的本地事务；Job 会增加入队/租约/状态机/outbox/轮询和排队延迟。
 - `docs/AGENT_PLATFORM_DESIGN.md` 增加 CommandLane vs AgentLane 的判定标准与对比；ADR-057（Proposed）、TASKS M11-09 同步。
 - 统一平台仍共用 DbWriter、审计、超时、取消、指标和停机，不牺牲“统一调度”的边界。
+
+### 2.23 第二十三段：借还保留统一 Agent 抽象（2026-12-13）
+
+- 修正上一版 CommandLane 与 AgentLane 的表述：不再维护两套业务代码；借出/归还/保留也注册为 Agent。
+- `AgentDescriptor` 增加 `ExecutionMode::Immediate | Durable`：Immediate 在请求内执行同一 Agent/FSM/effect，不写 jobs/outbox/lease，返回最终结果；Durable 走 jobs/outbox + Worker 池。
+- 两种模式共用 AgentCatalog、FsmEngine、EffectExecutor、DbWriter、审计、指标、停机；仍禁止业务模块自建线程/队列。
+- ADR-057、`docs/AGENT_PLATFORM_DESIGN.md` 10.1、TASKS M11-09 已同步；主场景延迟与单一业务实现两者兼顾。
 
 ## 3. 需求结论（已确认）
 

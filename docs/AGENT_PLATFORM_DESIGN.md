@@ -103,8 +103,16 @@ pub trait Agent: Send + Sync {
 ### 4.2 表驱动定义
 
 ```rust
+pub enum ExecutionMode {
+    /// 请求内执行：同一 Agent/FSM/effect，不持久化 job。
+    Immediate,
+    /// 持久化到 jobs/outbox，由 Worker 池执行。
+    Durable,
+}
+
 pub struct AgentDescriptor {
     pub kind: JobKind,
+    pub execution_mode: ExecutionMode,
     pub execution_class: ExecutionClass,
     pub priority: JobPriority,
     pub deadline: Duration,
@@ -395,37 +403,42 @@ COMMIT
 - **不允许** MCP 自己启动 Worker/连接池写数据库；
 - 若 MCP 是独立进程，推荐让它代理到 `elib serve`，而不是再建一个平台。
 
-### 10.1 短事务为什么走 Command，而不是 Job
+### 10.1 借出/归还/保留：统一 Agent，不统一成持久化 Job
 
-借出/归还/保留是**短、强一致、调用方立即需要结果**的本地事务：
+**不要维护两份业务代码。** 借出/归还/保留也注册为 Agent，但 `ExecutionMode::Immediate`：
 
-- 一次请求只需要 1～2 次数据库往返；
-- 成功/失败必须立即返回（例如“已无可用馆藏”不能被 202 吞掉）；
-- 不需要跨进程恢复，也不需要重试外部 Provider；
-- 失败原因通常是业务冲突，不是瞬态错误，重试没有意义。
+```rust
+AgentDescriptor {
+    kind: JobKind::Borrow,
+    execution_mode: ExecutionMode::Immediate,
+    // 转移表、效果、超时、资源键仍然共用同一套 Agent 抽象
+}
+```
 
-如果把它们放进 Job/FSM，会增加：
+平台提供两个语义，但共用同一个 `Agent`/`FsmEngine`/effect handler：
 
-1. 入队事务 + claim 租约事务；
-2. Worker 调度/唤醒延迟；
-3. 状态转移 + outbox 写入 + 效果确认，额外 3～5 次提交；
-4. 客户端 202 后轮询，或 HTTP 等待 Worker 完成；
-5. 队列繁忙时排在导入/导出后面，p95 明显变差；
-6. job 失败/重试语义与“借出冲突必须立即告诉用户”不匹配。
+```rust
+// Immediate：请求内执行，返回最终结果；不写 jobs/outbox/lease
+platform.execute(BorrowCommand { ... }).await?;
 
-因此平台提供两条执行通道，但共用同一个 `DbWriter`、指标、停机与配置：
+// Durable：写 jobs/outbox，Worker 池执行，返回 job id
+platform.submit(ExportCommand { ... }).await?;
+```
 
-| 通道 | 适用 | 持久化 | 返回值 | 调度 |
+| 模式 | 适用 | 状态持久化 | 调度 | 返回值 |
 | --- | --- | --- | --- | --- |
-| `CommandLane` | 借出/归还/保留、账号写操作等短事务 | 否 | 同步最终结果 | 直接等待 DbWriter，不经过 Job Worker |
-| `AgentLane` | 采编、导出、导入、备份等长任务 | `jobs` + outbox | 202 + job id | 固定 Worker 池 |
+| `Immediate` | 借出/归还/保留、短账号写 | 否，仅内存 FSM | 请求内直接执行；共享 DbWriter | 同步最终结果 |
+| `Durable` | 采编、导出、导入、备份 | jobs + outbox + lease | 固定 Worker 池 | 202 + job id |
 
-`CommandLane` 不是“绕过平台”：它仍走平台的 DB 写队列、审计、超时、取消和指标；只是不把一次毫秒级事务升级成可恢复长流程。这样既保持统一平台，又不牺牲交互延迟。
+这样：
 
-判定标准（写进代码评审）：
+- 业务逻辑只有一份 Agent 定义；
+- 状态转移表、效果处理器、超时、资源键全部复用；
+- Immediate 只是同一个 `AgentKernel` 的“不持久化执行模式”，不是另一套 Command 实现；
+- 借还保留不需要 202/轮询、租约和 outbox，不会因队列/Worker 排队变慢；
+- 长任务仍统一进入 Durable AgentLane。
 
-- 本地、无外部 I/O、预计 p95 < 100ms、需要立即返回业务冲突 → `CommandLane`；
-- 有网络/文件/批量循环、可能超过 1s、需要重试/恢复/进度 → `AgentLane`。
+**判定标准**：本地、无外部 I/O、p95 < 100ms、需要立即返回业务冲突 → `Immediate`；有网络/文件/批量、可能 >1s、需要重试/恢复/进度 → `Durable`。
 
 ## 11. 固定线程与进程调度
 
@@ -466,7 +479,7 @@ shutdown_grace_seconds = 30
 | 幂等 | 同 idempotency key 只产生一个 job；效果重复执行结果一致 |
 | 租约 | worker 崩溃后 job 重新入队，attempt+1 |
 | outbox | 效果执行前崩溃可重放；已 done 不重放 |
-| 背压 | 队列满返回 `QueueFull`/503 |
+| 背压 | Durable 队列满返回 `QueueFull`/503；Immediate 不受队列影响 |
 | 取消 | 取消后不执行后续效果 |
 | 停机 | SIGTERM 后停止 claim、完成 grace、释放租约 |
 | 线程 | 启动后线程/worker 数与配置一致 |
