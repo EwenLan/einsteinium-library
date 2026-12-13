@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 14:25（Asia/Shanghai）
+> 最后更新：2026-12-13 14:45（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -231,6 +231,13 @@
 - 复审发现 5 个高优先级隐患：Immediate 无固定并发闸门、无单实例锁、DbService 缺事务句柄、租约缺 fencing、Immediate 缺幂等。
 - 中优先级：Agent 版本、SSE 重放竞态、SSE 隐私/连接限制、MCP service token、Worker panic supervisor、blocking 上限语义、CLI 迁移竞争、写入优先级反转。
 - `docs/AGENT_PLATFORM_DESIGN.md` 第 18 节记录风险/方案；TASKS M11-12..15 登记；当前仍是设计阶段，先定 DbService 事务接口与平台骨架，不先写业务 Agent。
+
+### 2.28 第二十八段：H3/H5 落地设计（2026-12-13）
+
+- H1/H2/H4 已确认：独立 Immediate Worker/并发闸门、`data/elib.lock`、lease_version fencing。
+- H3 定为 `DbService` **闭包作用域事务**：`write_transaction(|tx| ...)`；事务不能逃逸；Transactional effect 用传入事务，External effect 先外部 I/O 再单独提交效果状态。
+- H5 定为强制 `Idempotency-Key` + `command_idempotency` 表：业务写与幂等记录同事务；同 key 同 body 返回首次结果，异 body 409，24h TTL。
+- `docs/AGENT_PLATFORM_DESIGN.md` 新增 19/20/21；TASKS M11-12/13/14/16 更新，M11-16 新增。
 
 ## 3. 需求结论（已确认）
 

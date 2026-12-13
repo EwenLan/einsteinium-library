@@ -854,3 +854,226 @@ MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟�
 - **H1–H5 必须在 M11 前三个迭代内完成**；
 - M1–M8 在对应 Agent/SSE/MCP 实现时完成；
 - 当前仍处于设计阶段，不应开始写业务 Agent 代码，先把平台骨架与 DbService 事务接口定稳。
+
+## 19. H3：DbService 事务接口的落地方案
+
+### 19.1 结论
+
+**采用“闭包作用域事务”，不允许事务句柄逃逸到 Agent/Worker 外部。**
+
+推荐 API：
+
+```rust
+db.write_transaction(|tx| async move {
+    let book = book_repo.find_by_id(tx, book_id).await?;
+    let loan = loan_repo.create(tx, &loan).await?;
+    job_store.mark_effect_done(tx, job_id, effect_seq).await?;
+    Ok(loan)
+})
+.await?;
+```
+
+原则：
+
+- 事务在 `DbService` 的单一写线程/任务内打开和提交；
+- 闭包内可以使用 `DbTransaction`，但不能把 `DbTransaction` 返回出去；
+- 一个 effect / Immediate Command 只能持有一个事务；
+- 事务内禁止外部 HTTP、文件、`spawn_blocking`；
+- 事务内禁止 `sleep`、等待其它 Job、向平台提交新 Job；
+- 事务超时由平台统一控制，超时后回滚并返回 `DbTimeout`。
+
+### 19.2 对外接口
+
+```rust
+pub struct DbClient { /* handle */ }
+
+impl DbClient {
+    pub async fn read<T, F, Fut>(&self, f: F) -> Result<T, DbError>
+    where
+        F: FnOnce(&DbRead) -> Fut,
+        Fut: Future<Output = Result<T, DbError>>;
+
+    pub async fn write_transaction<T, F, Fut>(&self, f: F) -> Result<T, DbError>
+    where
+        F: FnOnce(&mut DbTransaction) -> Fut,
+        Fut: Future<Output = Result<T, DbError>>;
+}
+
+pub struct DbTransaction { /* 只在闭包内有效 */ }
+
+impl DbTransaction {
+    pub async fn execute(&mut self, query: Query) -> Result<SqliteQueryResult, DbError>;
+    pub async fn fetch_optional(...);
+    pub async fn fetch_all(...);
+    pub async fn commit(self) -> Result<(), DbError>;
+}
+```
+
+- `DbTransaction` 不实现 `Clone`，生命周期限于闭包；
+- Repository 方法签名改为接受 `&mut DbTransaction`；
+- 读方法接受 `&DbRead`，不拿写事务；
+- 平台、Agent、Repository 都不能拿到 `SqlitePool`。
+
+### 19.3 DbService 内部
+
+```text
+DbService actor
+  ├─ read requests  -> read pool（可并发）
+  └─ write requests -> 单写任务（mpsc 有界队列）
+       ├─ BEGIN IMMEDIATE
+       ├─ execute closure
+       ├─ COMMIT / ROLLBACK
+       └─ oneshot reply
+```
+
+- 写请求带优先级：Immediate > Durable effect > maintenance；
+- 队列有界，满时返回 `DbBusy`；
+- 写任务固定一个，不允许并发写事务；
+- 事务失败自动回滚；
+- 事务提交后才向调用方返回；
+- 发送方取消时，DbService 在下一个语句前检查 cancellation，并回滚。
+
+### 19.4 与 Agent/outbox 的结合
+
+Durable effect：
+
+```text
+1. FSM 产生 next_state + effects
+2. 平台在同一个 write_transaction 中：
+   - 更新 jobs
+   - 插入 job_effects
+   - 插入 job_events
+3. 提交后发布事件
+4. effect 执行：
+   - 纯 DB effect：db.write_transaction(|tx| ...)
+   - 外部 effect：先执行外部 I/O，成功后再用新事务标记 effect done
+5. 不再把外部 I/O 和 DB 写入放进同一个事务
+```
+
+`EffectSpec` 增加：
+
+```rust
+pub enum EffectAccess {
+    Transactional, // 必须在 DbTransaction 内执行
+    External,      // 不得持有事务，成功后单独提交 effect 状态
+}
+```
+
+启动校验：`Transactional` handler 不能调用 `DbClient::write_transaction`（会嵌套），只能使用传入的 `tx`。
+
+### 19.5 需要改动的现有 Repository
+
+- `BookRepository`、`LoanRepository`、`ReservationRepository`、`UserRepository`、`SessionRepository`、`JobStore` 的写方法接受 `&mut DbTransaction`；
+- 读方法接受 `&DbRead`（或内部 `read`）；
+- `Database` 不再暴露 `pool()` 给任何调用方；
+- 现有 `elib-db` 的 Repository 是同一 crate 内实现，改造成本可控；
+- 迁移顺序：先加 `DbClient`/`DbTransaction` 包装，再逐个仓储迁移，最后删除 pool 暴露。
+
+## 20. H5：Immediate 命令幂等建议
+
+### 20.1 结论
+
+**所有 Immediate 写接口必须强制 `Idempotency-Key`。**
+
+适用：
+
+- `POST /loans` 借出
+- `POST /loans/{id}/return` 归还
+- `POST /reservations` 保留
+- `POST /reservations/{id}/release` 释放
+- 账号创建/修改/重置密码等短写操作
+
+### 20.2 表设计
+
+```sql
+CREATE TABLE command_idempotency (
+  actor_id TEXT NOT NULL,
+  idempotency_key TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  request_hash TEXT NOT NULL,
+  status TEXT NOT NULL,          -- completed / failed
+  response_status INTEGER,
+  response_json TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  PRIMARY KEY (actor_id, idempotency_key)
+);
+```
+
+- 同一 actor + key 唯一；
+- `request_hash` 防止同 key 不同请求体；
+- `response_json` 保存首次响应；
+- TTL 24h，后台清理；
+- 失败也记录，避免同一 key 反复执行（是否需要按错误类型重试需明确）。
+
+### 20.3 执行流程
+
+```text
+BEGIN IMMEDIATE
+  INSERT command_idempotency (actor,key,... status='completed' placeholder)
+    ON CONFLICT:
+      - 已存在且 request_hash 相同 -> 返回 response_json
+      - 已存在且 hash 不同 -> 409 IDEMPOTENCY_CONFLICT
+  execute business write (loan/return/reservation)
+  UPDATE command_idempotency SET status='completed', response=...
+COMMIT
+```
+
+- 业务写和幂等记录在**同一事务**；失败则整体回滚，重试可以重新执行；
+- 并发同 key：SQLite 单写事务串行化，后到者等待并读已完成结果；
+- 不允许先提交业务再写幂等记录，否则会重复；
+- 响应序列化只存必要字段，不存密码/敏感 token。
+
+### 20.4 客户端约定
+
+- 每次用户动作生成一个 UUID 作为 `Idempotency-Key`；
+- 网络重试/超时重试复用同一 key；
+- 用户重新点击视为新动作，生成新 key；
+- 前端按钮在请求未完成时禁用，但后端仍必须兜底；
+- 移动端/管理端/ MCP 都遵守。
+
+### 20.5 测试
+
+- 同 key 同 body 并发两次，只产生一次借出；
+- 同 key 不同 body 返回 409；
+- 业务失败后重试同 key 可以重新执行（如果失败未写记录）；
+- 成功响应丢失后重试返回首次结果；
+- 过期 key 清理后可重新使用（按产品定义）。
+
+## 21. H1/H2/H4 的确认状态
+
+### H1 固定 Immediate/Durable 并发
+
+配置增加：
+
+```toml
+[runtime]
+worker_threads = 4
+blocking_threads = 8
+immediate_workers = 2          # 独立 Worker，Durable 不得占用
+immediate_max_inflight = 4
+batch_workers = 1
+maintenance_workers = 1
+db_writer_priority = "immediate_first"
+```
+
+- Immediate 池和 Durable 池是两个独立队列/Worker 集合；
+- Immediate 的 Worker 永远不被 Durable Job 占用；
+- DbWriter 对 Immediate 写优先；
+- 队列满仅影响 Durable，Immediate 有自己的闸门。
+
+### H2 单实例锁（已确认）
+
+- 启动时 `data/elib.lock` OS 排他锁；
+- 锁随进程退出自动释放；
+- 拿不到锁立即退出，不自动删除锁；
+- `elib admin` 不启动平台，但要检测锁，避免与 serve 迁移竞争；
+- MCP 只代理，不打开 DB。
+
+### H4 租约 fencing（已确认）
+
+- `jobs.lease_version` 单调递增；
+- 所有状态更新带 `lease_version + worker_id` 条件；
+- 旧 worker 更新 0 行必须丢弃结果；
+- effect 幂等键 `job_id + effect_seq`；
+- 增加 `lease_expired_total` 指标。
