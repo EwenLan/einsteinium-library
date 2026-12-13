@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
 
+use chrono::Utc;
+
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
@@ -111,6 +113,22 @@ impl Database {
 
     pub async fn close(&self) {
         self.pool.close().await;
+    }
+
+    /// 清理过期的 command_idempotency 记录；返回删除行数。
+    pub async fn cleanup_expired_idempotency(&self) -> Result<u64, DbError> {
+        let now = Utc::now().to_rfc3339();
+        self.write_transaction::<u64, DbError, _>(move |tx| {
+            Box::pin(async move {
+                let result = sqlx::query("DELETE FROM command_idempotency WHERE expires_at < ?")
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| DbError::Transaction(error.to_string()))?;
+                Ok(result.rows_affected())
+            })
+        })
+        .await
     }
 
     /// 在唯一写事务里执行闭包；事务句柄不能逃逸出闭包。

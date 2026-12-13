@@ -67,8 +67,17 @@ pub async fn events(
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let _job = load_owned_job(&state, &auth.0, &id).await?;
+    let permit = state.sse_limiter.try_acquire().ok_or_else(|| {
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SSE_BUSY",
+            "实时连接已满",
+            "当前 SSE 连接数已达上限，请稍后重试",
+        )
+    })?;
     let subscription = state.jobs.subscribe(&id).await.map_err(job_error)?;
     let stream = stream! {
+        let _permit = permit;
         yield Ok::<Event, Infallible>(snapshot_event(&subscription.snapshot));
         if subscription.snapshot.state.is_terminal() {
             return;

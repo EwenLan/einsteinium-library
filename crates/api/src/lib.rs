@@ -19,9 +19,11 @@ mod health;
 mod jobs;
 mod loans;
 mod reservations;
+mod sse;
 mod users;
 
 pub use errors::ApiError;
+pub use sse::SseLimiter;
 
 #[derive(Clone)]
 pub struct ApiState {
@@ -34,6 +36,7 @@ pub struct ApiState {
     pub jobs: Arc<dyn JobService>,
     pub immediate_gate: Arc<ImmediateGate>,
     pub mcp_token: Option<String>,
+    pub sse_limiter: SseLimiter,
     pub version: &'static str,
     pub lan_url: String,
     pub https_enabled: bool,

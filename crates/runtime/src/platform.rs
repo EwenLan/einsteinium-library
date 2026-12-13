@@ -1,4 +1,4 @@
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, VecDeque};
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -40,6 +40,7 @@ pub(crate) struct SchedulerState {
     pub(crate) jobs: HashMap<String, JobRecord>,
     pub(crate) queues: HashMap<ExecutionClass, BinaryHeap<QueuedJob>>,
     pub(crate) queued_total: usize,
+    pub(crate) completed: VecDeque<String>,
     pub(crate) event_seq: u64,
 }
 
@@ -100,6 +101,7 @@ impl AgentPlatform {
                     jobs: HashMap::new(),
                     queues: HashMap::new(),
                     queued_total: 0,
+                    completed: VecDeque::new(),
                     event_seq: 0,
                 }),
                 notify: Notify::new(),
@@ -205,23 +207,19 @@ impl AgentPlatform {
     }
 
     pub async fn cancel(&self, id: &str) -> Result<JobView, JobClientError> {
-        let mut state = self.inner.state.lock().await;
-        let Some(record) = state.jobs.get_mut(id) else {
-            return Err(JobClientError::NotFound);
-        };
-        if !record.view.state.is_terminal() {
-            record.view.state = JobState::Cancelled;
-            record.view.updated_at = Utc::now().to_rfc3339();
-            let view = record.view.clone();
-            let seq = {
-                state.event_seq += 1;
-                state.event_seq
+        let view = {
+            let mut state = self.inner.state.lock().await;
+            let Some(record) = state.jobs.get_mut(id) else {
+                return Err(JobClientError::NotFound);
             };
-            drop(state);
-            let _ = self.inner.events.send(event_from_view(seq, &view));
-            return Ok(view);
-        }
-        Ok(record.view.clone())
+            if !record.view.state.is_terminal() {
+                record.view.state = JobState::Cancelled;
+                record.view.updated_at = Utc::now().to_rfc3339();
+            }
+            record.view.clone()
+        };
+        self.publish_view(id).await;
+        Ok(view)
     }
 
     pub async fn subscribe(&self, id: &str) -> Result<JobSubscription, JobClientError> {
@@ -297,7 +295,7 @@ impl AgentPlatform {
     }
 
     pub(crate) async fn publish_view(&self, id: &str) {
-        let event = {
+        let (event, removed) = {
             let mut state = self.inner.state.lock().await;
             let Some(record) = state.jobs.get(id) else {
                 return;
@@ -305,8 +303,16 @@ impl AgentPlatform {
             let view = record.view.clone();
             state.event_seq += 1;
             let seq = state.event_seq;
-            event_from_view(seq, &view)
+            let event = event_from_view(seq, &view);
+            let removed = prune_completed(&mut state, id, self.inner.config.completed_job_limit);
+            (event, removed)
         };
+        if !removed.is_empty() {
+            let mut artifacts = self.inner.artifacts.lock().await;
+            for old in removed {
+                artifacts.remove(&old);
+            }
+        }
         let _ = self.inner.events.send(event);
     }
 
@@ -385,6 +391,30 @@ struct NoopReporter;
 
 impl ProgressReporter for NoopReporter {
     fn report(&self, _progress: JobProgress) {}
+}
+
+fn prune_completed(state: &mut SchedulerState, current: &str, limit: usize) -> Vec<String> {
+    if !state
+        .jobs
+        .get(current)
+        .is_some_and(|record| record.view.state.is_terminal())
+    {
+        return Vec::new();
+    }
+    if !state.completed.iter().any(|id| id == current) {
+        state.completed.push_back(current.to_string());
+    }
+    let mut removed = Vec::new();
+    while state.completed.len() > limit {
+        let Some(old) = state.completed.pop_front() else {
+            break;
+        };
+        if old != current {
+            state.jobs.remove(&old);
+            removed.push(old);
+        }
+    }
+    removed
 }
 
 pub(crate) fn event_from_view(seq: u64, view: &JobView) -> JobEvent {

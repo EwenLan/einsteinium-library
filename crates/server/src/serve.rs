@@ -33,6 +33,13 @@ pub(crate) async fn serve(config: Config, home: &embed::RuntimeHome) -> anyhow::
         crate::lock::InstanceLock::acquire(&config.data.dir).context("获取单实例锁失败")?;
     tracing::info!(path = %_instance_lock.path().display(), "已获取单实例锁");
     let db = open_db(&config).await?;
+    let cleaned = db
+        .cleanup_expired_idempotency()
+        .await
+        .context("清理过期幂等记录失败")?;
+    if cleaned > 0 {
+        tracing::info!(count = cleaned, "已清理过期幂等记录");
+    }
     let (direct_client, proxied_client) = build_clients(&config)?;
     log_proxy(&config);
     let providers = build_providers(&config, &direct_client, &proxied_client)?;
@@ -220,6 +227,7 @@ fn build_state(
         covers: services.covers,
         jobs,
         immediate_gate: Arc::new(ImmediateGate::new(config.runtime.immediate_max_inflight)),
+        sse_limiter: elib_api::SseLimiter::new(config.runtime.sse_max_connections),
         mcp_token: std::env::var("ELIB_MCP_TOKEN").ok().or_else(|| {
             let value = config.mcp.token.trim().to_string();
             (!value.is_empty()).then_some(value)

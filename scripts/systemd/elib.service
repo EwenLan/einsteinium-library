@@ -1,0 +1,17 @@
+[Unit]
+Description=Einsteinium Library
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Projects/einsteinium-library
+EnvironmentFile=-%h/.config/elib.env
+ExecStart=%h/Projects/einsteinium-library/target/release/elib-server serve --config config.toml
+Restart=on-failure
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target

@@ -7,6 +7,8 @@ const DEFAULT_IMMEDIATE_MAX_INFLIGHT: usize = 4;
 const DEFAULT_BATCH_WORKERS: usize = 1;
 const DEFAULT_MAINTENANCE_WORKERS: usize = 1;
 const DEFAULT_JOB_QUEUE_CAPACITY: usize = 512;
+const DEFAULT_COMPLETED_JOB_LIMIT: usize = 128;
+const DEFAULT_SSE_MAX_CONNECTIONS: usize = 64;
 const DEFAULT_SHUTDOWN_GRACE_SECONDS: usize = 30;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -25,6 +27,10 @@ pub struct RuntimeConfig {
     pub maintenance_workers: usize,
     #[serde(default = "default_job_queue_capacity")]
     pub job_queue_capacity: usize,
+    #[serde(default = "default_completed_job_limit")]
+    pub completed_job_limit: usize,
+    #[serde(default = "default_sse_max_connections")]
+    pub sse_max_connections: usize,
     #[serde(default = "default_shutdown_grace_seconds")]
     pub shutdown_grace_seconds: usize,
 }
@@ -39,6 +45,8 @@ impl Default for RuntimeConfig {
             batch_workers: DEFAULT_BATCH_WORKERS,
             maintenance_workers: DEFAULT_MAINTENANCE_WORKERS,
             job_queue_capacity: DEFAULT_JOB_QUEUE_CAPACITY,
+            completed_job_limit: DEFAULT_COMPLETED_JOB_LIMIT,
+            sse_max_connections: DEFAULT_SSE_MAX_CONNECTIONS,
             shutdown_grace_seconds: DEFAULT_SHUTDOWN_GRACE_SECONDS,
         }
     }
@@ -61,8 +69,11 @@ impl RuntimeConfig {
         if self.batch_workers == 0 || self.maintenance_workers == 0 {
             return Err("Durable Worker 数必须大于 0");
         }
-        if self.job_queue_capacity == 0 {
-            return Err("runtime.job_queue_capacity 必须大于 0");
+        if self.job_queue_capacity == 0
+            || self.completed_job_limit == 0
+            || self.sse_max_connections == 0
+        {
+            return Err("runtime 队列/完成记录/SSE 连接上限必须大于 0");
         }
         Ok(())
     }
@@ -88,6 +99,12 @@ fn default_maintenance_workers() -> usize {
 }
 fn default_job_queue_capacity() -> usize {
     DEFAULT_JOB_QUEUE_CAPACITY
+}
+fn default_completed_job_limit() -> usize {
+    DEFAULT_COMPLETED_JOB_LIMIT
+}
+fn default_sse_max_connections() -> usize {
+    DEFAULT_SSE_MAX_CONNECTIONS
 }
 fn default_shutdown_grace_seconds() -> usize {
     DEFAULT_SHUTDOWN_GRACE_SECONDS
