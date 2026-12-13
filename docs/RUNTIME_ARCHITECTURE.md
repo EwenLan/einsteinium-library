@@ -3,6 +3,8 @@
 > 状态：设计稿（2026-12-13）
 > 适用范围：Einsteinium Library 服务端运行时；不改变现有 HTTP API 的语义，只改变执行模型。
 > 关联：`AGENTS.md` 第 8/19 节，`DESIGN.md` 第 3/8 节，`TASKS.md` M11。
+>
+> **当前版本覆盖说明（2026-12-13）**：Job 状态已改为**内存 JobScheduler**，接受重启丢任务；本文中的 `jobs`/`job_effects`/outbox/lease/fencing/跨重启恢复是未来可选持久化模式，不是当前实现。当前版本只把 `command_idempotency` 落 SQLite。
 > 统一 Agent/Worker/FSM 的详细接口与表驱动注册见 [AGENT_PLATFORM_DESIGN.md](AGENT_PLATFORM_DESIGN.md)。
 
 ## 1. 目标与边界

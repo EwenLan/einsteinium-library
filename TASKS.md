@@ -283,19 +283,19 @@
 | --- | --- | --- | --- | --- | --- |
 | M11-01 | Job/FSM 契约与新 crate 骨架 | `elib-jobs`、`elib-runtime`、`elib-agents` 编译；FSM 表驱动测试通过；不改现有行为 | M10-13 | L | TODO |
 | M11-02 | 固定线程 RuntimeBuilder | 显式 worker_threads/blocking 上限；启动日志与 metrics 可验证；无自动扩缩容 | M11-01 | M | TODO |
-| M11-03 | jobs 表 + SqliteJobStore + 租约恢复 | 幂等键、priority、lease_until、恢复扫描；队列满 503 | M11-02 | L | TODO |
+| M11-03 | 内存 JobScheduler + 优先级队列 | 内存 job/effect 状态、priority、完成 LRU；重启 `JOB_LOST`；无 jobs 表/lease | M11-02 | L | TODO |
 | M11-04 | 单写协调器 | 所有写经一个有界队列；并发下无 database is locked；读走只读池 | M11-03 | L | TODO |
-| M11-05 | ExportAgent（首个 FSM） | 导出异步 202；可取消；重启可恢复；文件校验 | M11-03/04 | L | TODO |
+| M11-05 | ExportAgent（首个 FSM） | 导出异步 202；可取消；SSE 进度；重启丢失可重提；文件校验 | M11-03/04 | L | TODO |
 | M11-06 | AcquisitionAgent | 采编 FSM；同 ISBN 资源锁；Provider 失败重试；兼容旧接口 | M11-05 | L | TODO |
 | M11-07 | Import/Maintenance Agent | 5 万行分批恢复；备份/清理；取消 | M11-06 | L | TODO |
 | M11-08 | 单二进制 `elib` + `elib mcp` | serve/mcp/admin 子命令；Harness 配置迁移；发布包一个可执行文件 | M11-02 | M | TODO |
 | M11-09 | Immediate Agent 模式 | 借出/归还/保留注册为同一 Agent（ExecutionMode::Immediate）；复用 FSM/effect；不持久化 job；p95 不高于当前同步路径预算 | M11-04 | M | TODO |
 | M11-10 | DbService actor 与事务句柄 | typed DbCommand/oneshot；单写 lane；读池；事务只在 effect/Command 内；生命周期 FSM；背压/取消 | M11-04 | L | TODO |
-| M11-11 | Job 事件 SSE + MCP progress | job_events 事务写入；SSE 重放/心跳/终态；MCP progress；MCP 工具最长 300s，超时返回 job_id 且不自动取消；慢客户端 resync；无轮询 | M11-03 | L | TODO |
+| M11-11 | Job 事件 SSE + MCP progress | 内存事件环形缓冲；SSE 心跳/终态；重启 404；MCP progress；工具最长 300s，超时返回 job_id 不自动取消；无轮询 | M11-03 | L | TODO |
 | M11-12 | 运行时加固：单实例锁/Immediate 闸门/命令幂等 | 单实例 `data/elib.lock`；独立 Immediate Worker/最大并发；强制 Idempotency-Key；DbWriter Immediate 优先 | M11-04 | L | TODO |
-| M11-13 | 租约 fencing 与 Agent 版本 | lease_version 条件更新；worker_id 校验；agent_version 兼容；旧 worker 不覆盖 | M11-03 | L | TODO |
+| M11-13 | 内存 Job 所有权与并发安全 | Mutex/mpsc claim 唯一；Worker panic 重入队；进程崩溃全部丢失；无 lease/fencing | M11-03 | M | TODO |
 | M11-14 | DbTransaction 闭包接口与 Repository 改造 | write_transaction 闭包；Transactional/External effect；Repository 接事务；禁止事务逃逸/外部 I/O | M11-10 | L | TODO |
-| M11-15 | MCP service token / SSE ACL / SSE 重放 | 专用 principal；job 可见性；Last-Event-ID 无竞态；连接限制 | M11-11 | L | TODO |
+| M11-15 | MCP service token / SSE ACL | 专用 principal；job 可见性；进程内 Last-Event-ID；重启 404；连接限制 | M11-11 | L | TODO |
 | M11-16 | Immediate 命令幂等 Phase 1（SQLite） | command_idempotency 同事务写业务+记录；同 key 重放；409 冲突；TTL；无 write-behind | M11-12 | L | TODO |
 | M11-17 | command_idempotency Phase 2（缓存，后续 Backlog） | 内存 LRU + singleflight；SQLite write-through；先 commit 后写缓存；命中重放；当前版本不做 | M11-16 | M | BACKLOG |
 

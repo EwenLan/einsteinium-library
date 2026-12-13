@@ -36,6 +36,21 @@ auto_generate = true
 # true = 启动时若当前访问地址不在证书 SAN 里，自动用原 CA 重签服务器证书（手机无需重新安装 CA）。
 regenerate_on_ip_change = true
 
+[runtime]
+# 固定线程/Worker 基线（当前 MacBook：4/8/2/1/1）
+worker_threads = 4
+# 启动时预创建的独立 OS 线程池；不是 tokio blocking 上限
+blocking_threads = 8
+# Immediate 与 Durable 使用独立队列/Worker，Durable 不得占用 Immediate
+immediate_workers = 2
+immediate_max_inflight = 4
+batch_workers = 1
+maintenance_workers = 1
+job_queue_capacity = 512
+# Durable 队列满只影响 Durable；Immediate 不受影响
+durable_queue_full_behavior = "503"
+shutdown_grace_seconds = 30
+
 [data]
 dir = "data"
 

@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 15:25（Asia/Shanghai）
+> 最后更新：2026-12-13 15:45（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -259,6 +259,14 @@
 - 当前版本范围固定为 Phase 1：`command_idempotency` 表、强制 Idempotency-Key、业务写与记录同事务、重放/409/TTL；不做内存缓存、不做 write-behind。
 - Phase 2 缓存移到 Backlog（M11-17），必须等 Phase 1 正确性验证和 IO 数据后再做。
 - ADR-060、`docs/AGENT_PLATFORM_DESIGN.md` 21.6 已同步。
+
+### 2.32 第三十二段：最终运行时基线确认（2026-12-13）
+
+- 用户确认：内存 JobScheduler，SQLite 只管理 Immediate command idempotency；接受重启丢任务；Immediate Agent；闭包事务；MCP service principal；失败响应不缓存；Immediate 固定 2 Worker、Durable 不占用；blocking_threads=8 预创建；低核可覆盖；Durable 队列满不影响 Immediate。
+- 已把“持久化 Job/outbox/lease/跨重启 SSE”从当前基线移除：不建 jobs/job_effects/job_events；重启 404 JOB_LOST；SSE 只做进程内短期重放；ADR-061 取代 ADR-055 的持久化部分。
+- 已把配置写入 `config.toml` 的 `[runtime]`；当前 MacBook 先按 4/8/2/1/1 运行。
+- `docs/AGENT_PLATFORM_DESIGN.md` 第 8/17/19/23 节、`docs/RUNTIME_ARCHITECTURE.md` 顶部说明、TASKS M11-03/05/11/13/15 已同步。
+- 仍未实现代码；下一步 M11-01/02 平台骨架，先做内存调度、Immediate/ Durable 隔离、DbTransaction。
 
 ## 3. 需求结论（已确认）
 

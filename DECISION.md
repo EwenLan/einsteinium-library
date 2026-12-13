@@ -55,12 +55,13 @@
 | ADR-045 | 登录页/顶栏显示手机端二维码 | Accepted |
 | ADR-046 | 受限书目 MCP server + Harness SKILL | Accepted |
 | ADR-047 | Google Books 使用项目 API key，无 key 不保证配额 | Accepted |
-| ADR-055 | 单程序固定线程运行时 + 持久化 Job + Agent/FSM | Proposed |
+| ADR-055 | 单程序固定线程运行时 + 持久化 Job + Agent/FSM | Superseded by 061（持久化部分） |
 | ADR-056 | SQLite 访问集中到 elib-db，其他 crate 禁止 sqlx | Accepted |
 | ADR-057 | 统一 Agent 抽象，Immediate/Durable 两种执行模式 | Proposed |
 | ADR-058 | 数据库是平台持有的 DbService actor，不是逐条 SQL 的 Job | Accepted |
 | ADR-059 | Job 状态用 SSE 主动推送，MCP 转 progress notification | Accepted |
 | ADR-060 | command_idempotency 先 SQLite 同事务，后内存缓存 | Accepted（明确拒绝 command write-behind） |
+| ADR-061 | 当前版本 Job 状态使用内存 JobScheduler，重启丢任务 | Accepted |
 
 ---
 
@@ -982,14 +983,16 @@
 - **背景**：固定间隔轮询 job 状态会增加 API 负载和状态延迟；WebSocket 对单向状态流过重；MCP 工具调用也不应让 Harness 反复轮询。
 - **决策**：
   - 新增 `GET /api/v1/jobs/{id}/events` SSE；
-  - 状态转移与 `job_events` 在同一 SQLite 事务写入，提交后发布到进程内 `JobEventHub`；
-  - SSE 支持 `Last-Event-ID` 重放、心跳、终态关闭、慢客户端 resync；
+  - 当前版本 Job 状态在内存 `JobScheduler`，事件写入内存环形缓冲，**不写 job_events 表**；
+  - SSE 支持进程内 `Last-Event-ID` 短期重放、心跳、终态关闭、慢客户端 resync；
+  - 进程重启后旧 Job 返回 404，不承诺跨重启重放；
   - `elib mcp` 通过本地 HTTP SSE 等待 job，转成 MCP `notifications/progress`，终态返回 tool result；
   - MCP 工具调用最长等待 **5 分钟（300 秒）**；超时返回 `{job_id, state, timed_out:true}`，不自动取消 Job，调用方可显式取消；
   - 首版每 Job 一条流；后续可加聚合事件流。
 - **后果**：
   - 客户端不再轮询 Job；状态延迟从轮询间隔降到事件延迟；
-  - 需要 SSE 连接数限制、代理缓冲配置、事件保留与重放、慢消费者处理；
+  - 需要 SSE 连接数限制、代理缓冲配置、内存事件缓冲、慢消费者处理；
+  - 重启后 Job 和事件都丢失，客户端需重新提交；
   - 作业可见性必须按用户/标签校验，不能只凭 job_id。
 - **被否方案**：固定轮询（延迟/负载）；WebSocket（首版过重）；MCP 长轮询（仍是请求循环）。
 ---
@@ -1011,3 +1014,22 @@
   - Phase 2 降低重复读/查表压力，但不能消除正确性所需的提交；
   - 任何 write-behind 都不得用于借出/归还/保留。
 - **被否方案**：先返回成功、后台异步写幂等记录（崩溃窗口导致重复）；只用内存幂等（重启丢失）。
+---
+
+## ADR-061 当前版本 Job 状态使用内存 JobScheduler，重启丢任务
+
+- **状态**：Accepted
+- **日期**：2026-12-13
+- **背景**：当前单机单进程，主场景借出/归还/保留走 Immediate；持久化 Job/outbox/lease 带来额外表、事务和恢复复杂度。用户明确接受重启丢任务。
+- **决策**：
+  - Job 状态、effect 队列、完成结果 LRU、SSE 事件环形缓冲全部在内存；
+  - 不创建 `jobs` / `job_effects` / `job_events` 表；
+  - 不实现 lease/fencing、崩溃恢复、跨重启 SSE 重放；
+  - 重启后旧 Job 返回 `404 JOB_LOST`，由用户重新提交；
+  - 只有 Immediate 的 `command_idempotency` 落 SQLite；
+  - 单实例锁仍保留；Durable 任务必须可重入。
+- **后果**：
+  - 平台实现更轻、无 Job 表 IO；
+  - 重启丢任务；导入/导出/采编必须可重新执行；
+  - 未来需要持久化时另立 `SqliteJobStore` 适配器与新 ADR，不直接在当前内存模型上“补表”。
+- **被否方案**：当前版本完整 jobs/outbox/lease 持久化（复杂/IO）；内存 Job + 异步落库（崩溃窗口）。

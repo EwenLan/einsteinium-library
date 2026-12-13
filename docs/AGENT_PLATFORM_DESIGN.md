@@ -10,9 +10,9 @@
 2. **业务只声明**：业务模块注册 `AgentDefinition`（状态转移表 + 效果处理器 + 资源键/超时/重试策略），不实现调度循环。
 3. **表驱动**：状态转移、效果、Worker 池、优先级、重试策略都是数据/表，不散落在 `if/else` 中。
 4. **统一入口**：HTTP、MCP、定时器、启动恢复都通过 `Platform::submit`，不直接 `tokio::spawn` 业务任务。
-5. **统一状态**：所有长流程状态存 `jobs.state_json`；效果通过 outbox 表执行，进程崩溃可恢复。
+5. **统一状态（当前版本）**：长流程 Job 状态与内存 outbox 由 `JobScheduler` 管理；程序重启后未完成任务丢失（已确认接受）；只有 Immediate 的 `command_idempotency` 落 SQLite。
 6. **固定并发**：线程数、各池 Worker 数、blocking 上限在启动时固定；运行期不扩缩容。
-7. **可验证**：启动时校验注册表完整性；测试覆盖 FSM 表、效果幂等、租约恢复、背压和停机。
+7. **可验证**：启动时校验注册表完整性；测试覆盖 FSM 表、效果幂等、内存队列恢复、背压和停机。
 
 ## 2. 总体结构
 
@@ -89,7 +89,7 @@ pub trait Agent: Send + Sync {
     /// 静态元数据：kind、池、优先级、超时、最大尝试次数。
     fn descriptor(&self) -> &AgentDescriptor;
 
-    /// 执行一个已经由 FSM 表产生、且已持久化到 outbox 的效果。
+    /// 执行一个由 FSM 表产生、已进入内存 effect 队列的效果。
     async fn execute_effect(
         &self,
         ctx: &EffectContext,
@@ -106,7 +106,7 @@ pub trait Agent: Send + Sync {
 pub enum ExecutionMode {
     /// 请求内执行：同一 Agent/FSM/effect，不持久化 job。
     Immediate,
-    /// 持久化到 jobs/outbox，由 Worker 池执行。
+    /// 进入内存 Job/effect 队列，由 Worker 池执行；重启丢失。
     Durable,
 }
 
@@ -138,7 +138,7 @@ pub struct EffectSpec {
 }
 ```
 
-- 状态/事件用稳定字符串标识，持久化到 `state_json`，避免 Rust enum 重命名破坏旧 job；
+- 状态/事件用稳定字符串标识，保存在内存 Job 的 `state_json`；当前版本不做跨重启兼容；
 - 每个业务 Agent 提供 `descriptor()` 静态表；状态转移是纯数据；
 - 效果处理器按名字注册，平台执行时查表；
 - 业务不写 `match state` 的调度循环，最多在效果处理器内做局部转换。
@@ -200,13 +200,13 @@ Acquisition:
 4. 效果成功后写入 `EffectDone` 事件，再触发下一步；
 5. 效果可重试；重试不会回滚已成功的效果。
 
-### 5.3 状态与事件的持久化
+### 5.3 状态与事件（内存模式）
 
-- `state_json` 保存当前状态和业务上下文（ISBN、book_id、cursor 等）；
-- `effect_cursor` 指向当前效果；
-- `last_event` 用于恢复；
-- 稳定字符串标识状态/事件/效果，配 `payload_version` 做兼容迁移；
-- 旧版本 job 若无对应状态表，进入 `failed(UNSUPPORTED_VERSION)`，不静默执行。
+- 当前状态、FSM 事件、effect 游标都保存在内存 `JobScheduler`；
+- SSE 事件写入内存环形缓冲，不写数据库；
+- 进程重启后 Job 不存在，返回 `404 JOB_LOST`；
+- 不承诺跨重启状态迁移或事件重放；
+- 未来若引入持久化 JobStore，再新增 `agent_version`/`state_json` 兼容策略。
 
 ## 6. 表驱动注册
 
@@ -316,70 +316,67 @@ pub struct AgentPlatform {
 - 批处理池每执行 4 个 P2，至少执行 1 个 P3（可配置）；
 - 同一 `resource_key` 只允许一个 active job。
 
-## 8. Job、租约与 outbox
+## 8. Job 状态：内存 JobScheduler（当前版本）
 
-### 8.1 jobs
+### 8.1 当前决策
 
-```sql
-CREATE TABLE jobs (
-  id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL,
-  priority INTEGER NOT NULL,
-  execution_class TEXT NOT NULL,
-  state TEXT NOT NULL,
-  state_json TEXT NOT NULL,
-  effect_cursor INTEGER NOT NULL DEFAULT 0,
-  attempt INTEGER NOT NULL DEFAULT 0,
-  max_attempts INTEGER NOT NULL,
-  idempotency_key TEXT NOT NULL UNIQUE,
-  resource_key TEXT,
-  available_at TEXT NOT NULL,
-  lease_until TEXT,
-  worker_id TEXT,
-  last_error TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
+当前版本**不使用 `jobs` / `job_effects` / `job_events` 表**。
+
+`JobScheduler` 在进程内维护：
+
+```rust
+struct JobScheduler {
+    jobs: HashMap<JobId, Job>,
+    queues: HashMap<ExecutionClass, BinaryHeap<QueuedJob>>,
+    effects: HashMap<JobId, VecDeque<EffectInvocation>>,
+    events: JobEventHub,
+    completed: LruCache<JobId, JobResult>,
+}
 ```
 
-### 8.2 job_effects（outbox）
+- Job 状态、FSM 状态、效果队列都在内存；
+- Worker 从内存队列 claim，不需要 DB lease；
+- 不需要 `lease_version` / fencing；
+- `JobId` 只在进程生命周期内有效；
+- 进程重启后所有未完成 Job 丢失；
+- 已完成的最近结果只保留在内存 LRU 中，重启也丢失。
 
-```sql
-CREATE TABLE job_effects (
-  job_id TEXT NOT NULL,
-  seq INTEGER NOT NULL,
-  effect_name TEXT NOT NULL,
-  payload_json TEXT NOT NULL,
-  status TEXT NOT NULL,        -- pending/running/done/failed
-  attempt INTEGER NOT NULL DEFAULT 0,
-  idempotency_key TEXT NOT NULL,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (job_id, seq)
-);
-```
-
-### 8.3 事务顺序
+### 8.2 重启语义
 
 ```text
-BEGIN IMMEDIATE
-  update jobs: state -> next_state, effect_cursor, lease
-  insert job_effects (pending)
-  insert audit/job_event
-COMMIT
-→ execute effect (idempotent)
-BEGIN IMMEDIATE
-  mark effect done
-  update jobs state_json/effect_cursor
-COMMIT
+进程启动
+  -> JobScheduler 为空
+  -> 不存在恢复扫描
+  -> 旧 Job ID 查询返回 404 JOB_LOST
 ```
 
-- 不把外部 Provider/Excel/文件 I/O 放在事务内；
-- 效果重复执行由 `job_id + effect_name` 幂等键防护；
-- 已成功效果不因后续失败回滚。
+- 前端提示“服务已重启，任务丢失，请重新提交”；
+- MCP 工具返回 `JOB_LOST`；
+- 不承诺跨重启 SSE 重放；
+- 导入/导出中断后由用户重新提交；
+- 采编依赖 ISBN 幂等，导入依赖行去重，导出依赖唯一文件名/覆盖策略。
+
+### 8.3 为什么可以接受
+
+- 借出/归还/保留走 Immediate Agent，不进入 Job；
+- Durable 任务都可重新提交；
+- 单机单进程，没有 HA 要求；
+- 去掉 Job 表后减少 SQLite 写入和恢复复杂度。
+
+### 8.4 不做的保证
+
+- 崩溃恢复；
+- 租约/fencing；
+- 跨重启 Job 历史；
+- 跨进程共享队列；
+- 跨重启 SSE `Last-Event-ID`；
+- 跨重启 Durable 幂等。
+
+这些能力如果未来需要，必须新增 `SqliteJobStore` 适配器；当前不预留复杂度。
 
 ## 9. 效果执行器
 
-- 只执行 `pending` 效果；同一 job 串行；
+- 效果状态、pending 队列都在内存；同一 job 串行；
 - 每个效果有 `timeout`，超时视为可重试；
 - 效果结束写 `done`，再推进 FSM；
 - 效果返回：
@@ -428,7 +425,7 @@ platform.submit(ExportCommand { ... }).await?;
 | 模式 | 适用 | 状态持久化 | 调度 | 返回值 |
 | --- | --- | --- | --- | --- |
 | `Immediate` | 借出/归还/保留、短账号写 | 否，仅内存 FSM | 请求内直接执行；共享 DbWriter | 同步最终结果 |
-| `Durable` | 采编、导出、导入、备份 | jobs + outbox + lease | 固定 Worker 池 | 202 + job id |
+| `Durable` | 采编、导出、导入、备份 | 内存 Job/effect 队列；重启丢失 | 固定 Worker 池 | 202 + job id |
 
 这样：
 
@@ -457,7 +454,7 @@ shutdown_grace_seconds = 30
 - 平台启动时校验 `pools.len()`/worker 数与配置一致；
 - 业务模块不得调用 `tokio::spawn`/`thread::spawn`/`spawn_blocking`；
 - CI/代码审查禁止这些调用出现在 `elib-agents`/`elib-api`/业务模块；只有 `elib-runtime` 可以 spawn；
-- 进程信号、优雅停机、租约释放由平台统一处理。
+- 进程信号、优雅停机、内存队列取消由平台统一处理。
 
 ## 12. 可观测性
 
@@ -477,11 +474,11 @@ shutdown_grace_seconds = 30
 | 注册表完整性 | 缺 effect/重复 kind/不可达状态/终态出边 → 启动失败 |
 | FSM 表 | 每个合法转移；非法事件返回错误；终态不可再转移 |
 | 幂等 | 同 idempotency key 只产生一个 job；效果重复执行结果一致 |
-| 租约 | worker 崩溃后 job 重新入队，attempt+1 |
+| 内存队列 | worker 崩溃/panic 后 job 重新入队；进程崩溃则全部丢失 |
 | outbox | 效果执行前崩溃可重放；已 done 不重放 |
 | 背压 | Durable 队列满返回 `QueueFull`/503；Immediate 不受队列影响 |
 | 取消 | 取消后不执行后续效果 |
-| 停机 | SIGTERM 后停止 claim、完成 grace、释放租约 |
+| 停机 | SIGTERM 后停止 claim、完成 grace、清理内存队列 |
 | 线程 | 启动后线程/worker 数与配置一致 |
 | 性能 | 5 万行导入、导出吞吐、采编 p95 |
 
@@ -497,7 +494,9 @@ shutdown_grace_seconds = 30
 8. **M11-07**：Import/Maintenance；
 9. **M11-08**：单二进制和 MCP 代理。
 
-## 15. 需要用户确认
+## 15. 需要用户确认（历史记录）
+
+> 本节为早期评审记录；当前最终基线见第 23 节。第 6/7 条已被内存 Job + SSE 决策覆盖。
 
 以下问题会改变实现边界，建议先确认：
 
@@ -521,8 +520,8 @@ shutdown_grace_seconds = 30
 | 3 | elib-db 也用异步状态机并收编平台统一调度，Worker 间通信 | **不可按字面实施** | 改成平台持有的 `DbService` actor；生命周期可用 FSM，每条 SQL 不是 Job；事务句柄不能跨 Worker |
 | 4 | 编译时显性注册 | 可接受 | 启动完整性校验 + 表驱动测试；feature/裁剪也要有独立注册表测试 |
 | 5 | 4 / 8 / 2 / 1 / 1 | 有条件接受 | 固定启动值但允许配置覆盖；低核机器警告；SQLite 单写必须保留 |
-| 6 | jobs + outbox + 至少一次幂等效果 | 可接受 | 每个 effect 必须有幂等键；外部副作用要可去重；UI 要能处理重复/延迟 |
-| 7 | 采编提交后轮询 Job | 可接受 | 增加 `wait_seconds` 长轮询，避免固定短间隔打爆 API；提交必须带 Idempotency-Key |
+| 6 | jobs + outbox + 至少一次幂等效果 | **已被内存模式覆盖** | 改为内存 JobScheduler；仅 command_idempotency 落 SQLite；重启丢任务 |
+| 7 | 采编提交后轮询 Job | **已改为 SSE** | 202 + job_id + SSE；MCP 300s progress；不轮询 |
 | 8 | 队列满 503 + Retry-After | 可接受 | 仅 Durable 队列；Immediate 不应因 Job 队列满被拒绝；保留每池预留容量 |
 
 ### 16.2 第 3 条为什么不能字面实施
@@ -625,7 +624,7 @@ elib mcp    ── stdio protocol adapter only
 
 ```text
 POST /api/v1/jobs/{kind}            -> 202 {job_id, events_url}
-GET  /api/v1/jobs/{id}              -> 当前快照（断线兜底）
+GET  /api/v1/jobs/{id}              -> 当前内存快照（断线兜底）
 GET  /api/v1/jobs/{id}/events       -> SSE 事件流
 POST /api/v1/jobs/{id}/cancel       -> 取消
 ```
@@ -644,23 +643,27 @@ data: {"job_id":"...","seq":43,"state":"Succeeded","progress":{"current":500,"to
 
 - 终态事件后服务端关闭连接；
 - 每条事件带单调递增 `seq`；
-- `Last-Event-ID` 用于断线重放；
-- 初始连接先补发 `seq` 之后的持久化事件，再订阅实时事件；
-- 无持久化事件时先发一条当前快照事件。
+- `Last-Event-ID` 只用于**进程生命周期内**的短期重放；
+- 初始连接先 GET 内存快照，再订阅实时事件；
+- 进程重启后旧 Job 不存在，返回 `404 JOB_LOST`。
 
-### 17.3 事件产生与持久化
+### 17.3 事件产生与内存重放
 
-- 在 `jobs` 状态转移的同一 SQLite 事务里写 `job_events`；
-- 事务提交后再发布到进程内 `JobEventHub`；
-- 若进程在“提交后、发布前”崩溃，客户端重连时从 `job_events` 重放；
-- 事件不依赖内存广播作为事实源，内存 hub 只是低延迟通知；
-- `job_events` 按保留期清理（例如 7 天），终态 job 仍可从 `jobs` 快照恢复。
+- Job 状态转移在内存 `JobScheduler` 中完成；
+- 事件写入 `JobEventHub` 的有界环形缓冲（例如每 Job 256 条/全局 4096 条）；
+- 不写 `job_events` 表；
+- 不存在“提交后、发布前崩溃再重放”的持久化保证；
+- 客户端重连时先 GET 内存快照；若 Job 已丢失，返回 404；
+- `Last-Event-ID` 只能在进程存活且缓冲未淘汰时重放；
+- 事件缓冲按 Job 完成/超时清理。
 
 ### 17.4 EventHub
 
 ```rust
 pub struct JobEventHub {
     sender: tokio::sync::broadcast::Sender<JobEvent>,
+    // 每个 Job 的有界环形缓冲；不持久化
+    recent: Mutex<HashMap<JobId, VecDeque<JobEvent>>>,
 }
 
 pub struct JobEvent {
@@ -719,11 +722,11 @@ MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟�
 ### 17.8 测试
 
 - 提交后只靠 SSE 收到 Running → Succeeded，不产生轮询请求；
-- SSE 断线后 `Last-Event-ID` 重放不丢事件；
+- SSE 断线后，进程存活时 `Last-Event-ID` 可从内存缓冲重放；
 - 重复事件被客户端按 seq 去重；
 - 慢客户端 Lagged 触发 resync，不阻塞 Worker；
 - 事务回滚不产生事件；
-- 进程崩溃后事件可从 `job_events` 重放；
+- 进程重启后旧 Job 返回 `JOB_LOST`，不承诺事件重放；
 - MCP 收到 progress notification 并最终返回 tool result；
 - SSE 连接在终态后关闭；心跳可观测。
 
@@ -745,7 +748,7 @@ MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟�
 
 #### H2. 没有单实例锁，两个 serve 会同时调度
 
-- 问题：两个 `elib serve` 打开同一 DB，会各自 claim Job、各自启动 Worker/DbService；租约只能减少重复，不能保证单实例。
+- 问题：两个 `elib serve` 会各自启动内存 JobScheduler/Worker/DbService；内存队列无法跨进程协调。
 - 风险：重复执行、资源键冲突、迁移竞争、SSE 事件重复。
 - 方案：
   - 启动时获取 OS 文件锁（如 `data/elib.lock`）；拿不到锁直接退出；
@@ -763,11 +766,10 @@ MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟�
   - 事务内禁止外部 I/O 和 `spawn_blocking`；
   - 读写分离：读使用 read pool，写使用单写 lane。
 
-#### H4. 租约缺少 fencing token
+#### H4. 租约 fencing（仅未来持久化模式适用；当前内存模式不需要）
 
-- 问题：Worker A 租约过期，Worker B claim 后，A 恢复并提交完成/失败，会覆盖 B 的状态。
-- 风险：同一 Job 双执行、状态倒退。
-- 方案：
+- 当前内存模式：单进程内 claim 由 Mutex/mpsc 保证，不存在跨 Worker 租约，因此不需要 fencing。
+- 如果未来引入 `SqliteJobStore` 持久化模式，必须补：
   - `jobs.lease_version`（单调递增）；
   - claim 返回 `(job, lease_version)`；
   - 所有 heartbeat/complete/retry/fail 更新都带 `WHERE lease_version = ? AND worker_id = ?`；
@@ -794,7 +796,7 @@ MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟�
 #### M2. SSE 重放的竞态
 
 - 先查历史事件再订阅实时流，中间可能漏事件。
-- 方案：先订阅（缓存）→ 查 `job_events` → 按 `seq` 去重合并；或用 `seq` 水位线协议；客户端按 seq 幂等。
+- 方案：先订阅（缓存）→ GET 内存快照 → 按 `seq` 去重合并；重启后 Job 不存在，返回 404。
 - 事件保留期（例如 7 天）与清理任务必须实现。
 
 #### M3. SSE 连接与隐私
@@ -820,7 +822,7 @@ MCP 工具调用的硬上限是 300 秒；导出/导入等可能超过 5 分钟�
   - `JoinSet`/supervisor 捕获 `JoinError`；
   - 记录 `worker_restart_total`；
   - 连续 panic 触发 readiness 失败/进程退出，由 systemd/launchd 重启；
-  - Job 回到 queued（租约过期）。
+  - Job 回到内存 queued；进程崩溃则直接丢失。
 
 #### M6. blocking_threads 是上限，不是预创建
 
@@ -938,16 +940,13 @@ DbService actor
 Durable effect：
 
 ```text
-1. FSM 产生 next_state + effects
-2. 平台在同一个 write_transaction 中：
-   - 更新 jobs
-   - 插入 job_effects
-   - 插入 job_events
-3. 提交后发布事件
+1. FSM 产生 next_state + effects（全部在内存）
+2. 平台把 next_state/effects 写入内存 JobScheduler；不发 DB job 表
+3. 发布内存 SSE 事件
 4. effect 执行：
    - 纯 DB effect：db.write_transaction(|tx| ...)
-   - 外部 effect：先执行外部 I/O，成功后再用新事务标记 effect done
-5. 不再把外部 I/O 和 DB 写入放进同一个事务
+   - 外部 effect：先执行外部 I/O，成功后在内存标记 done
+5. 不把外部 I/O 和 DB 写入放进同一个事务
 ```
 
 `EffectSpec` 增加：
@@ -1070,7 +1069,7 @@ db_writer_priority = "immediate_first"
 - `elib admin` 不启动平台，但要检测锁，避免与 serve 迁移竞争；
 - MCP 只代理，不打开 DB。
 
-### H4 租约 fencing（已确认）
+### H4 租约 fencing（仅未来持久化模式）
 
 - `jobs.lease_version` 单调递增；
 - 所有状态更新带 `lease_version + worker_id` 条件；
@@ -1270,3 +1269,54 @@ HTTP handler
 5. 再决定优化点，不能用牺牲正确性换 IO。
 
 **最终决策：借出/归还/保留的 command_idempotency 不得使用 write-behind。**
+
+
+## 23. 当前版本实现基线（2026-12-13 确认）
+
+### 23.1 已确认
+
+- Job 状态由内存 `JobScheduler` 管理；重启丢任务，接受；
+- 借出/归还/保留 = Immediate Agent；
+- `DbTransaction` 只在闭包内有效；
+- `command_idempotency` 当前只落 SQLite，不缓存、不 write-behind；
+- MCP 是 `elib serve` 的本地 HTTP 客户端，使用专用 service principal；
+- SSE 主动推送 Job 状态；
+- Job 持久化/lease/fencing/跨重启重放**不在当前版本**。
+
+### 23.2 固定并发
+
+```toml
+[runtime]
+worker_threads = 4
+blocking_threads = 8          # 启动时预创建独立线程池，不是 tokio 上限
+immediate_workers = 2         # 独立，Durable 永不得占用
+immediate_max_inflight = 4
+batch_workers = 1
+maintenance_workers = 1
+job_queue_capacity = 512
+```
+
+- Immediate 与 Durable 使用独立队列、独立 Worker；
+- Durable 队列满只影响 Durable，Immediate 不受影响；
+- `blocking_threads` 是预创建的 OS 线程池；CPU 密集任务只能进入该池；
+- 默认值固定，允许配置覆盖，但不自动扩缩容；
+- MacBook 当前配置先以 4/8/2/1/1 跑起来；低核机器通过配置调低。
+
+### 23.3 内存 Job 语义
+
+```text
+Job 提交 -> 内存队列 -> 内存 claim -> 内存状态机 -> 内存 effect 队列 -> 完成
+进程重启 -> 全部丢失 -> 404 JOB_LOST
+```
+
+- 不创建 jobs/job_effects/job_events 表；
+- 不实现 lease/fencing；
+- 不实现跨重启恢复；
+- 最近完成结果只保留内存 LRU；
+- SSE 只做进程内短期重放。
+
+### 23.4 剩余后续项
+
+- Phase 2 command_idempotency 内存缓存（Backlog）；
+- 如需持久化 Job，另立 ADR 和 `SqliteJobStore` 适配器；
+- Agent 版本兼容、跨重启 SSE、跨进程 Job 共享均不在当前版本。
