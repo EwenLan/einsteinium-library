@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 18:25（Asia/Shanghai）
+> 最后更新：2026-12-13 18:40（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -306,6 +306,13 @@
 - `ImmediateAgent` 包装 `ImmediateCommands`，`AgentError::Business` 映射为 `JobClientError::Immediate`；API 再映射回 404/409/422。
 - 手工验证借出/归还；75 个 Rust 测试（新增 Immediate 业务错误映射测试）。
 - 下一步：DbWriter 优先级、MCP 本地客户端、blocking 预创建池。
+
+### 2.38 第三十八段：DbWriter 优先级闸门（2026-12-13）
+
+- `Database` 增加单写 `WriteGate`：Immediate > Durable，同一时刻一个写事务；
+- Immediate 命令走 `write_transaction_with_priority(Immediate)`；普通写默认 Durable；
+- 新增优先级测试：Immediate waiter 越过 Durable waiter；
+- 76 个 Rust 测试通过；旧 Repository 直连 pool 的写路径仍待迁移。
 
 ## 3. 需求结论（已确认）
 

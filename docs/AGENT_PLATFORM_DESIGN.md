@@ -1402,14 +1402,20 @@ curl -k -b cookie -H "X-CSRF-Token: ..." -X POST \
 - `AgentPlatform` 执行同一套 descriptor/effect，不创建 Job；
 - API 仍保留 `ImmediateGate` 与命令幂等。
 
-### 25.4 尚未完成
+### 25.4 写优先级
 
-- DbWriter 的 Immediate > Durable 优先级队列；
-- 全 Repository 事务化；
+- `Database` 增加 `WriteGate`：同一时刻只允许一个写事务；
+- `WritePriority::Immediate` 优先于 `WritePriority::Durable`；
+- Immediate 命令使用 `write_transaction_with_priority(Immediate, ...)`；
+- 普通 Repository 写仍走默认 `Durable`，后续再统一接入。
+
+### 25.5 尚未完成
+
+- 旧 Repository 全部改走 `write_transaction`；
 - 幂等表后台清理任务；
 - MCP 调用方必须遵守 Idempotency-Key（后续接入）。
 
-### 25.5 验证
+### 25.6 验证
 
 ```text
 borrow 同 key 两次 -> 同一 loan id，loans 只有一行
