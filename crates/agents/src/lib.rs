@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use elib_app::{CatalogService, ImmediateCommands};
 use elib_jobs::Agent;
+use elib_runtime::BlockingPool;
 
 pub use export::{EXPORT_KIND, ExportAgent};
 pub use immediate::{BORROW_KIND, RELEASE_KIND, RESERVE_KIND, RETURN_KIND, build_immediate_agents};
@@ -17,8 +18,9 @@ pub use immediate::{BORROW_KIND, RELEASE_KIND, RESERVE_KIND, RETURN_KIND, build_
 pub fn build_agents(
     catalog: Arc<CatalogService>,
     commands: Arc<dyn ImmediateCommands>,
+    blocking: Arc<BlockingPool>,
 ) -> Vec<Arc<dyn Agent>> {
     let mut agents = build_immediate_agents(commands);
-    agents.push(Arc::new(ExportAgent::new(catalog)));
+    agents.push(Arc::new(ExportAgent::new(catalog, blocking)));
     agents
 }

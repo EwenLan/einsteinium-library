@@ -20,7 +20,7 @@ use elib_infra::{
     CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock,
 };
 use elib_jobs::{ImmediateGate, JobService};
-use elib_runtime::AgentPlatform;
+use elib_runtime::{AgentPlatform, BlockingPool};
 
 use crate::config::Config;
 use crate::{
@@ -187,7 +187,10 @@ async fn build_jobs(
     catalog: Arc<elib_app::CatalogService>,
     commands: Arc<dyn ImmediateCommands>,
 ) -> anyhow::Result<Arc<dyn JobService>> {
-    let agents = build_agents(catalog, commands);
+    let blocking =
+        BlockingPool::new(config.runtime.blocking_threads).context("创建 blocking 线程池失败")?;
+    tracing::info!(workers = blocking.workers(), "blocking 线程池已预创建");
+    let agents = build_agents(catalog, commands, blocking);
     let platform = AgentPlatform::start(config.runtime.clone(), agents)
         .await
         .context("启动 Agent 平台失败")?;

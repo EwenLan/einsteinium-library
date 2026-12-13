@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use elib_runtime::{BlockingError, BlockingPool};
+
 use async_trait::async_trait;
 use elib_app::{CatalogService, books_to_xlsx};
 use elib_jobs::{
@@ -24,13 +26,15 @@ const EXPORT_CONTENT_TYPE: &str =
 
 pub struct ExportAgent {
     catalog: Arc<CatalogService>,
+    blocking: Arc<BlockingPool>,
     descriptor: AgentDescriptor,
 }
 
 impl ExportAgent {
-    pub fn new(catalog: Arc<CatalogService>) -> Self {
+    pub fn new(catalog: Arc<CatalogService>, blocking: Arc<BlockingPool>) -> Self {
         Self {
             catalog,
+            blocking,
             descriptor: AgentDescriptor {
                 kind: EXPORT_KIND,
                 mode: ExecutionMode::Durable,
@@ -43,6 +47,10 @@ impl ExportAgent {
             },
         }
     }
+}
+
+fn blocking_error(error: BlockingError) -> AgentError {
+    AgentError::Retryable(format!("blocking 线程池失败: {error}"))
 }
 
 #[async_trait]
@@ -69,7 +77,12 @@ impl Agent for ExportAgent {
             current: 0,
             total: books.len() as u64,
         });
-        let bytes = books_to_xlsx(&books)
+        let export_books = books.clone();
+        let blocking = Arc::clone(&self.blocking);
+        let bytes = blocking
+            .run(move || books_to_xlsx(&export_books))
+            .await
+            .map_err(blocking_error)?
             .map_err(|error| AgentError::Terminal(format!("生成 Excel 失败: {error}")))?;
         context.progress.report(JobProgress {
             current: books.len() as u64,
