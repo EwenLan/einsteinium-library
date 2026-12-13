@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 13:15（Asia/Shanghai）
+> 最后更新：2026-12-13 13:35（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -207,6 +207,12 @@
 - `AgentDescriptor` 增加 `ExecutionMode::Immediate | Durable`：Immediate 在请求内执行同一 Agent/FSM/effect，不写 jobs/outbox/lease，返回最终结果；Durable 走 jobs/outbox + Worker 池。
 - 两种模式共用 AgentCatalog、FsmEngine、EffectExecutor、DbWriter、审计、指标、停机；仍禁止业务模块自建线程/队列。
 - ADR-057、`docs/AGENT_PLATFORM_DESIGN.md` 10.1、TASKS M11-09 已同步；主场景延迟与单一业务实现两者兼顾。
+
+### 2.24 第二十四段：确认结论评审与 DbService 修正（2026-12-13）
+
+- 评估 8 条确认：长任务范围、MCP 代理、编译期注册、固定线程、outbox、轮询、503 基本可接受；第 3 条“elib-db 逐条 SQL 走 Agent/Job”判定有严重隐患，改为平台持有 `DbService` actor（生命周期 FSM，不是逐条 SQL Job）。
+- 新增 ADR-058；`docs/AGENT_PLATFORM_DESIGN.md` 第 16 节记录风险、DbService 形态、MCP 代理、线程/轮询/503 注意事项；`TASKS.md` M11-10 增加 DbService actor。
+- 关键风险：事务跨 Job 不可原子、读请求排队、嵌套调度/死锁、状态与业务写入无法同事务；MCP 独立直连 DB 会形成第二平台。
 
 ## 3. 需求结论（已确认）
 

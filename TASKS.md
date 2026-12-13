@@ -290,6 +290,7 @@
 | M11-07 | Import/Maintenance Agent | 5 万行分批恢复；备份/清理；取消 | M11-06 | L | TODO |
 | M11-08 | 单二进制 `elib` + `elib mcp` | serve/mcp/admin 子命令；Harness 配置迁移；发布包一个可执行文件 | M11-02 | M | TODO |
 | M11-09 | Immediate Agent 模式 | 借出/归还/保留注册为同一 Agent（ExecutionMode::Immediate）；复用 FSM/effect；不持久化 job；p95 不高于当前同步路径预算 | M11-04 | M | TODO |
+| M11-10 | DbService actor 与事务句柄 | typed DbCommand/oneshot；单写 lane；读池；事务只在 effect/Command 内；生命周期 FSM；背压/取消 | M11-04 | L | TODO |
 
 **M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
 

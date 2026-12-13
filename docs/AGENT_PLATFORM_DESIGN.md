@@ -509,3 +509,102 @@ shutdown_grace_seconds = 30
 6. **持久化与一致性**：是否接受 outbox + 至少一次效果（幂等）语义？是否要求跨进程 exactly-once（成本高，不建议）？
 7. **采编默认模式**：202 异步，还是保留 HTTP 等待 Job 完成的兼容模式？
 8. **队列满行为**：503 + Retry-After，还是阻塞等待（不推荐）？
+
+## 16. 用户确认结论评审（2026-12-13）
+
+### 16.1 结论表
+
+| # | 确认结论 | 评估 | 必要修正/补充 |
+| --- | --- | --- | --- |
+| 1 | 长任务范围按讨论 | 可接受 | Durable：采编、导出、导入、维护；Immediate：借出、归还、保留、短账号写 |
+| 2 | MCP HTTP 接口收编到 elib server，内部用异步状态机 | 基本可接受，需澄清进程模型 | MCP 不应自己建平台；作为 `elib serve` 的本地客户端，工具调用映射到 HTTP Command/Job |
+| 3 | elib-db 也用异步状态机并收编平台统一调度，Worker 间通信 | **不可按字面实施** | 改成平台持有的 `DbService` actor；生命周期可用 FSM，每条 SQL 不是 Job；事务句柄不能跨 Worker |
+| 4 | 编译时显性注册 | 可接受 | 启动完整性校验 + 表驱动测试；feature/裁剪也要有独立注册表测试 |
+| 5 | 4 / 8 / 2 / 1 / 1 | 有条件接受 | 固定启动值但允许配置覆盖；低核机器警告；SQLite 单写必须保留 |
+| 6 | jobs + outbox + 至少一次幂等效果 | 可接受 | 每个 effect 必须有幂等键；外部副作用要可去重；UI 要能处理重复/延迟 |
+| 7 | 采编提交后轮询 Job | 可接受 | 增加 `wait_seconds` 长轮询，避免固定短间隔打爆 API；提交必须带 Idempotency-Key |
+| 8 | 队列满 503 + Retry-After | 可接受 | 仅 Durable 队列；Immediate 不应因 Job 队列满被拒绝；保留每池预留容量 |
+
+### 16.2 第 3 条为什么不能字面实施
+
+如果每一条数据库操作都是一个 Agent/Job：
+
+1. **事务无法成立**
+   - 一个业务事务通常包含多条 SQL；拆成多个 Job 后，`BEGIN`/`COMMIT` 无法跨 Worker/Job 持有。
+   - 要么每个 effect 只能单条 SQL，要么引入“事务 Job 持有所有语句”，等于把整个业务塞进一个 Job，失去拆分意义。
+
+2. **读请求被无谓排队**
+   - `GET /books` 也会变成 Job，需要入队、租约、状态机和 Worker；p95 显著变差。
+   - 读操作没有长任务语义，不需要恢复/重试。
+
+3. **嵌套调度/死锁风险**
+   - Agent Worker 等待 DB Job，DB Worker 又可能需要平台调度；如果共享 Worker 池，很容易互相占满。
+   - 即使使用独立 Db Worker，也会增加多一次队列延迟和取消传播复杂度。
+
+4. **Job 状态与业务写入无法原子**
+   - outbox 要求“状态转移 + 业务写入 + 效果入队”在同一事务；如果 DB 操作本身是 Job，就无法保持这个原子边界。
+
+5. **无法保证顺序**
+   - 同一 Job 的 effect 需要串行；DB 操作 Job 若并行执行，会破坏 Read-Your-Writes 和状态机顺序。
+
+### 16.3 正确形态：平台持有的 DbService
+
+```text
+AgentPlatform
+├─ AgentLane (jobs/outbox/worker)
+├─ ImmediateLane (request-bound Agent)
+└─ DbService (platform-owned actor)
+   ├─ DbCommand (typed request/reply)
+   ├─ read pool
+   ├─ single write lane
+   ├─ transaction handle
+   └─ lifecycle FSM: Starting -> Migrating -> Ready -> Draining -> Closed
+```
+
+- `DbService` 是**基础设施服务**，不是业务 Agent；
+- 生命周期可以用 FSM（启动/迁移/就绪/排空/关闭），但**单条 SQL 不是 Job**；
+- Agent 通过 `DbClient` 异步请求/响应交互，事务句柄只在一次 effect/Command 内使用；
+- Worker 间不直接随意通信；只通过平台定义的 typed command + oneshot reply；
+- 所有 SQL 仍在 `elib-db`，符合“数据库访问模块”边界；
+- DbService 的队列有界，满载返回 `DbBusy`，由上层映射 503/重试。
+
+### 16.4 第 2 条：MCP 进程模型
+
+推荐：
+
+```text
+elib serve  ── owns AgentPlatform + DbService + HTTP
+    ▲
+    │ local HTTP / Unix socket (service token)
+    │
+elib mcp    ── stdio protocol adapter only
+```
+
+- `elib mcp` 不打开数据库、不跑 Worker、不执行 FSM；
+- MCP 工具调用映射到 HTTP：
+  - 短操作 -> CommandLane；
+  - 长操作 -> submit Job + 轮询/长轮询；
+- 使用本地服务 token 或 loopback + IP 限制，不复用用户 Cookie/CSRF；
+- 如果一定要独立进程直连 DB，则会出现第二个 DbService/平台，违背统一调度，不建议。
+
+### 16.5 第 5 条：固定线程风险
+
+4/8/2/1/1 在 4 核以上机器可用，但存在：
+
+- 2 核机器上 4 个 tokio worker + 8 个 blocking 会过度订阅；
+- SQLite 单写下，2 个 Interactive Worker 仍可能排队；
+- 采编突发（连扫）会占满 Interactive 池，导出/导入等待。
+
+建议：
+
+- 默认值保持 4/8/2/1/1；
+- 允许配置覆盖，但运行期不自动扩缩容；
+- 启动时打印 effective 值，并在 `worker_threads > CPU` 时告警；
+- 为 Immediate 保留独立执行容量，不与 Durable 争 Worker；
+- 监控 `db_writer_queue_depth`、`interactive_queue_depth`、`jobs_queued`。
+
+### 16.6 第 6/7/8 条的风险
+
+- **至少一次**：effect 可能重复，必须给每个 effect 生成稳定幂等键；文件导出使用唯一输出名；Provider 查询可重复但无副作用。
+- **轮询**：固定 250ms 会放大 API 负载；实现 `wait_seconds` 长轮询或 SSE；前端按指数退避。
+- **503**：只针对 Durable 队列；Immediate 不应被 Job 队列满影响；`Retry-After` 建议 5–30s，并暴露队列指标。

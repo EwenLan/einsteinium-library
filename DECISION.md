@@ -58,6 +58,7 @@
 | ADR-055 | 单程序固定线程运行时 + 持久化 Job + Agent/FSM | Proposed |
 | ADR-056 | SQLite 访问集中到 elib-db，其他 crate 禁止 sqlx | Accepted |
 | ADR-057 | 统一 Agent 抽象，Immediate/Durable 两种执行模式 | Proposed |
+| ADR-058 | 数据库是平台持有的 DbService actor，不是逐条 SQL 的 Job | Accepted |
 
 ---
 
@@ -947,3 +948,26 @@
   - 全部持久化 Job（主场景变慢、202/轮询）；
   - 独立 CommandLane（两份代码、两套测试）；
   - 只保留同步（长任务阻塞、无法恢复）。
+---
+
+## ADR-058 数据库是平台持有的 DbService actor，不是逐条 SQL 的 Job
+
+- **状态**：Accepted
+- **日期**：2026-12-13
+- **背景**：用户提出“elib-db 也使用异步状态自动机，收编到调度平台统一调度，Worker 间通信”。如果按字面把每条 SQL 做成 Agent/Job，会破坏事务边界、让读请求排队，并引入嵌套调度/死锁风险。
+- **决策**：
+  - `DbService` 是 `AgentPlatform` 持有的一等基础设施服务，不是业务 Agent；
+  - 使用 typed `DbCommand` + `oneshot` reply 的异步请求/响应；
+  - 生命周期可用 FSM：Starting → Migrating → Ready → Draining → Closed；
+  - 单条 SQL **不是** Job；事务句柄只在一次 effect/Command 内有效；
+  - 读写分离：只读连接池；单写 lane/事务串行；
+  - Agent 与 DbService 之间只通过平台定义的 typed 通道，不允许任意 Worker 间直连；
+  - 所有 SQL 仍在 `elib-db`，不允许绕过。
+- **后果**：
+  - 统一平台仍只有一个 DbService/一个写入口；事务原子性可保持；
+  - 读请求不被 Job 队列拖慢；Agent 的 effect 可以原子地完成业务写 + job 状态转移；
+  - 需要实现 DbCommand 的背压、取消传播、事务句柄和崩溃恢复。
+- **被否方案**：
+  - 每条 SQL 一个 Job：事务/延迟/死锁不可接受；
+  - 各 Agent 直连 pool：违反统一数据库边界；
+  - 独立 DB 进程：如果确实需要跨进程，另立 IPC 方案；本期不做。
