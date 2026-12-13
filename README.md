@@ -249,5 +249,6 @@ pnpm --filter @elib/shared test
 | [TASKS.md](TASKS.md) | M0–M10、初始功能纵切片、Backlog |
 | [HANDOFF.md](HANDOFF.md) | 会话上下文、验证记录、下一步、待确认问题 |
 | [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md) | 单程序/固定线程/多 Worker/Agent+FSM 演进方案 |
+| [docs/AGENT_PLATFORM_DESIGN.md](docs/AGENT_PLATFORM_DESIGN.md) | 统一 Agent 平台、表驱动 FSM、Worker 调度与 outbox 详细设计 |
 | [skills/elib-catalog/SKILL.md](skills/elib-catalog/SKILL.md) | Harness MCP Skill |
 | [mcp.example.json](mcp.example.json) | MCP 注册示例 |

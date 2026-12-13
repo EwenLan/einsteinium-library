@@ -3,6 +3,7 @@
 > 状态：设计稿（2026-12-13）
 > 适用范围：Einsteinium Library 服务端运行时；不改变现有 HTTP API 的语义，只改变执行模型。
 > 关联：`AGENTS.md` 第 8/19 节，`DESIGN.md` 第 3/8 节，`TASKS.md` M11。
+> 统一 Agent/Worker/FSM 的详细接口与表驱动注册见 [AGENT_PLATFORM_DESIGN.md](AGENT_PLATFORM_DESIGN.md)。
 
 ## 1. 目标与边界
 

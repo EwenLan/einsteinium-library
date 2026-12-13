@@ -890,7 +890,7 @@
   - 现有领域状态机只覆盖书目/借阅状态，长流程状态散落在函数内，崩溃后不可恢复。
 - **决策**：
   - 单程序 `elib`，子命令 `serve` / `mcp` / `admin`；workspace 多 crate 编译进一个可执行文件。
-  - 新增 `elib-jobs`（Job/FSM/Queue 端口）、`elib-runtime`（固定线程/Worker/Scheduler/Shutdown）、`elib-agents`（采编/导出/导入/维护 Agent）。
+  - 新增 `elib-jobs`（Job/FSM/Queue 端口）、`elib-runtime`（固定线程/Worker/Scheduler/Shutdown）、`elib-agents`（采编/导出/导入/维护 Agent）；详细接口与表驱动注册见 `docs/AGENT_PLATFORM_DESIGN.md`。
   - 启动时固定 tokio worker 线程、blocking 上限与各 Agent worker 数，运行期不扩缩容。
   - 有界队列 + 优先级 + 租约 + 幂等键 + 指数退避；长任务持久化到 `jobs` 表，崩溃可恢复。
   - SQLite 写路径收敛到单写协调器；读走只读连接池。

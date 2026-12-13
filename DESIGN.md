@@ -62,7 +62,7 @@ flowchart LR
 
 ### 3.1.1 运行时演进目标
 
-当前仍是“handler 内执行用例”的模型；目标演进为**单程序、多模块、固定线程、多 Worker、异步 Agent + FSM**。完整方案（模块拆分、trait、线程/进程调度、Job 持久化、租约/背压/恢复、迁移阶段）见 [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md)。
+当前仍是“handler 内执行用例”的模型；目标演进为**单程序、多模块、固定线程、多 Worker、异步 Agent + FSM**。完整方案见 [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md)；统一平台、表驱动注册、Worker 调度与 outbox 细节见 [docs/AGENT_PLATFORM_DESIGN.md](docs/AGENT_PLATFORM_DESIGN.md)。
 
 关键约束：
 

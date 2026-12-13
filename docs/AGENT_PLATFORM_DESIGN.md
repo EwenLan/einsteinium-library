@@ -1,0 +1,466 @@
+# 统一异步 Agent 平台详细设计
+
+> 状态：设计稿（2026-12-13）
+> 关联：`docs/RUNTIME_ARCHITECTURE.md`、`ADR-055`、`TASKS.md` M11
+> 核心约束：**统一平台调度，不允许业务模块各自建线程、队列或 Worker。**
+
+## 1. 设计原则
+
+1. **一个平台**：进程内只有一个 `AgentPlatform`，持有全部队列、Worker、调度器、FSM 引擎、效果执行器和停机协调。
+2. **业务只声明**：业务模块注册 `AgentDefinition`（状态转移表 + 效果处理器 + 资源键/超时/重试策略），不实现调度循环。
+3. **表驱动**：状态转移、效果、Worker 池、优先级、重试策略都是数据/表，不散落在 `if/else` 中。
+4. **统一入口**：HTTP、MCP、定时器、启动恢复都通过 `Platform::submit`，不直接 `tokio::spawn` 业务任务。
+5. **统一状态**：所有长流程状态存 `jobs.state_json`；效果通过 outbox 表执行，进程崩溃可恢复。
+6. **固定并发**：线程数、各池 Worker 数、blocking 上限在启动时固定；运行期不扩缩容。
+7. **可验证**：启动时校验注册表完整性；测试覆盖 FSM 表、效果幂等、租约恢复、背压和停机。
+
+## 2. 总体结构
+
+```text
+elib (one executable)
+└─ AgentPlatform (one per process)
+   ├─ RuntimeConfig (fixed threads/workers)
+   ├─ AgentCatalog (registered AgentDefinition)
+   │  ├─ AcquisitionAgent
+   │  ├─ ExportAgent
+   │  ├─ ImportAgent
+   │  └─ MaintenanceAgent
+   ├─ JobStore (SQLite, elib-db)
+   ├─ Scheduler (priority/fairness/retry/recovery)
+   ├─ WorkerPools
+   │  ├─ InteractivePool (N=2)  -> Acquisition
+   │  ├─ BatchPool (N=1)        -> Export/Import
+   │  └─ MaintenancePool (N=1)  -> Backup/Prune
+   ├─ FsmEngine (table-driven)
+   ├─ EffectExecutor (outbox, idempotent)
+   ├─ DbWriter (single write lane)
+   └─ ShutdownCoordinator
+```
+
+- 业务模块没有自己的 `mpsc`、`Semaphore`、`tokio::spawn`、`Runtime`。
+- 业务模块不能直接构造 Worker 数；只能声明 `ExecutionClass`（Interactive/Batch/Maintenance）。
+- 平台只认识 `JobKind` 和 `AgentDefinition`，不 import 具体 Agent。
+
+## 3. 模块与文件布局
+
+```text
+crates/jobs/
+  src/lib.rs
+  src/job.rs          Job/JobKind/JobState/JobPriority/ExecutionClass
+  src/fsm.rs          FsmTable/TransitionRule/EffectSpec/TypedFsm
+  src/registry.rs     AgentDefinition/AgentCatalog/registry validation
+  src/queue.rs        JobStore trait / claim / lease / outbox
+crates/runtime/
+  src/lib.rs
+  src/platform.rs     AgentPlatform/PlatformBuilder/AgentPlatformHandle
+  src/scheduler.rs    priority/fairness/recovery/retry
+  src/worker.rs       WorkerSupervisor/WorkerPool/kernel loop
+  src/shutdown.rs
+  src/metrics.rs
+crates/agents/
+  src/lib.rs
+  src/acquisition.rs  definition() + effect handlers
+  src/export.rs
+  src/import.rs
+  src/maintenance.rs
+crates/db/src/
+  src/job_store.rs    SqliteJobStore (outbox/lease/claim)
+```
+
+依赖：
+
+```text
+elib-agents ─> elib-jobs ─> elib-domain
+elib-runtime ─> elib-jobs
+elib-db ─> elib-jobs / elib-app / elib-domain
+elib-server ─> runtime / agents / db / api / infra
+```
+
+`elib-api` 只依赖 `JobService`/`AgentPlatformHandle`，不依赖具体 Agent。
+
+## 4. Agent 的抽象
+
+目标：业务只写“状态表 + 效果处理器”，不写“怎么循环、怎么重试、怎么起线程”。
+
+### 4.1 对象安全接口
+
+```rust
+pub trait Agent: Send + Sync {
+    /// 静态元数据：kind、池、优先级、超时、最大尝试次数。
+    fn descriptor(&self) -> &AgentDescriptor;
+
+    /// 执行一个已经由 FSM 表产生、且已持久化到 outbox 的效果。
+    async fn execute_effect(
+        &self,
+        ctx: &EffectContext,
+        effect: &EffectInvocation,
+    ) -> Result<EffectOutcome, AgentError>;
+}
+```
+
+`Agent` **不是**业务自己的 runner；它只执行单个效果。
+
+### 4.2 表驱动定义
+
+```rust
+pub struct AgentDescriptor {
+    pub kind: JobKind,
+    pub execution_class: ExecutionClass,
+    pub priority: JobPriority,
+    pub deadline: Duration,
+    pub max_attempts: u32,
+    pub payload_version: u16,
+    pub transitions: &'static [TransitionRule],
+    pub effects: &'static [EffectSpec],
+    pub resource_key: fn(&serde_json::Value) -> Option<String>,
+}
+
+pub struct TransitionRule {
+    pub from: &'static str,
+    pub event: &'static str,
+    pub to: &'static str,
+    pub effects: &'static [&'static str],
+}
+
+pub struct EffectSpec {
+    pub name: &'static str,
+    pub idempotency: IdempotencyScope,
+    pub timeout: Duration,
+    pub retry: RetryPolicy,
+}
+```
+
+- 状态/事件用稳定字符串标识，持久化到 `state_json`，避免 Rust enum 重命名破坏旧 job；
+- 每个业务 Agent 提供 `descriptor()` 静态表；状态转移是纯数据；
+- 效果处理器按名字注册，平台执行时查表；
+- 业务不写 `match state` 的调度循环，最多在效果处理器内做局部转换。
+
+### 4.3 Typed Adapter（推荐）
+
+业务用强类型 `State/Event/Effect`，平台用 `serde_json::Value`：
+
+```rust
+pub struct TypedAgent<S, E, F> {
+    descriptor: AgentDescriptor,
+    transitions: &'static [TransitionRule],
+    handlers: EffectHandlers<F>,
+    _marker: PhantomData<(S, E, F)>,
+}
+
+#[async_trait]
+pub trait EffectHandler<F>: Send + Sync {
+    async fn handle(&self, ctx: &EffectContext, effect: F)
+        -> Result<EffectOutcome, AgentError>;
+}
+```
+
+- `TypedAgent` 负责 `Value -> S`、`F -> Value` 的编解码；
+- 业务只实现 `EffectHandler`；
+- 所有状态转移仍由公共 `FsmEngine` 按表执行。
+
+### 4.4 业务模块只暴露两样东西
+
+```rust
+// agents/export.rs
+pub fn descriptor() -> AgentDescriptor { ... }
+pub fn handlers(deps: &AgentDeps) -> EffectHandlers<ExportEffect> { ... }
+```
+
+没有 `run loop`、没有 `mpsc`、没有 `thread::spawn`。
+
+## 5. FSM 引擎
+
+### 5.1 转移表
+
+```text
+Acquisition:
+  (Received,  Start)          -> Validating     [NormalizeIsbn]
+  (Validating, IsbnValid)     -> LookingUp      [LookupMetadata]
+  (LookingUp, MetadataFound)  -> Persisting     [UpsertBook]
+  (LookingUp, NotFound)       -> Failed         []
+  (Persisting, BookStored)    -> AddingCopies   [AddCopies]
+  (AddingCopies, CopiesAdded) -> Completed      []
+  (*, TransientError)         -> RetryQueued     []
+  (*, PermanentError)         -> Failed         []
+```
+
+### 5.2 状态/效果分离
+
+1. `FsmEngine::step(state,event)` 只返回 `next_state + effects`，无 I/O；
+2. 平台在一个事务里写入 `next_state` 和 outbox；
+3. `EffectExecutor` 按 outbox 顺序执行效果；
+4. 效果成功后写入 `EffectDone` 事件，再触发下一步；
+5. 效果可重试；重试不会回滚已成功的效果。
+
+### 5.3 状态与事件的持久化
+
+- `state_json` 保存当前状态和业务上下文（ISBN、book_id、cursor 等）；
+- `effect_cursor` 指向当前效果；
+- `last_event` 用于恢复；
+- 稳定字符串标识状态/事件/效果，配 `payload_version` 做兼容迁移；
+- 旧版本 job 若无对应状态表，进入 `failed(UNSUPPORTED_VERSION)`，不静默执行。
+
+## 6. 表驱动注册
+
+### 6.1 注册表
+
+```rust
+pub struct AgentCatalog {
+    agents: HashMap<JobKind, Arc<dyn Agent>>,
+}
+
+impl AgentCatalog {
+    pub fn build(entries: Vec<AgentRegistration>) -> Result<Self, CatalogError> {
+        // 1. kind 唯一
+        // 2. 每个 transition 的 from/to 都在状态表
+        // 3. 每个 effects 名称都有 handler
+        // 4. 终态没有出边
+        // 5. payload_version 唯一/连续
+        // 6. 资源键函数存在
+    }
+}
+```
+
+### 6.2 组合根表
+
+`elib-server` 的 `agents/mod.rs` 维护一张显式表：
+
+```rust
+fn build_catalog(deps: &AgentDeps) -> Result<AgentCatalog, CatalogError> {
+    AgentCatalog::build(vec![
+        acquisition::registration(deps),
+        export::registration(deps),
+        import::registration(deps),
+        maintenance::registration(deps),
+    ])
+}
+```
+
+采用**显式注册表**而非全局 `inventory`/隐藏扫描：
+
+- 启动顺序、依赖注入、测试替换都可见；
+- 漏注册在启动时失败，不会运行到一半才发现；
+- Agent 表可以按许可证/部署裁剪。
+
+### 6.3 启动校验
+
+平台在打开 HTTP 之前完成：
+
+- 注册表构建成功；
+- FSM 表每个状态可达（从 initial 做图遍历）；
+- 每个非终态都有出边；
+- 终态无出边；
+- 每个效果都有 handler；
+- 每个 handler 的 timeout/retry 已配置；
+- 所有 `JobKind` 都有 `ExecutionClass` 和并发上限；
+- 失败直接退出并打印缺失项，不允许“运行时再发现”。
+
+## 7. 统一调度平台
+
+### 7.1 只有平台拥有 Worker
+
+```rust
+pub struct AgentPlatform {
+    store: Arc<dyn JobStore>,
+    catalog: Arc<AgentCatalog>,
+    scheduler: Scheduler,
+    pools: Vec<WorkerPool>,
+    effects: EffectExecutor,
+    shutdown: ShutdownCoordinator,
+    metrics: PlatformMetrics,
+}
+```
+
+业务模块拿不到 `AgentPlatform` 内部的队列或 spawn 权限；只能通过 `AgentPlatformHandle::submit(command)` 提交 Job。
+
+### 7.2 Worker 池
+
+| 池 | 默认 Worker | Agent | 并发上限 |
+| --- | --- | --- | --- |
+| Interactive | 2 | Acquisition | 2 |
+| Batch | 1 | Export/Import | 1 |
+| Maintenance | 1 | Backup/Prune | 1 |
+
+- Worker 数固定；
+- 同一池内多 Agent 共享 Worker；
+- 每个 Agent 的 `max_in_flight` 由中央信号量/DB 资源键控制；
+- 业务模块不能声明自己的池，只能引用已有 `ExecutionClass`。
+
+### 7.3 调度算法
+
+1. `submit`：写 `jobs`（queued），通知 Scheduler；
+2. Worker 从 DB `claim`：
+   ```sql
+   ORDER BY priority DESC, available_at ASC, enqueue_seq ASC
+   ```
+3. `resource_key` 部分唯一索引保证互斥；
+4. 同优先级按 `enqueue_seq`，避免饥饿；
+5. 批处理池按权重轮询不同 kind，防止 Import 长期占用；
+6. 失败/重试由平台写 `available_at`，Worker 不 `sleep`；
+7. 队列满时 `submit` 返回 `QueueFull`，API 503。
+
+### 7.4 公平与优先级
+
+- P0 采编（用户等待）；
+- P1 用户导出；
+- P2 导入；
+- P3 维护；
+- 批处理池每执行 4 个 P2，至少执行 1 个 P3（可配置）；
+- 同一 `resource_key` 只允许一个 active job。
+
+## 8. Job、租约与 outbox
+
+### 8.1 jobs
+
+```sql
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  priority INTEGER NOT NULL,
+  execution_class TEXT NOT NULL,
+  state TEXT NOT NULL,
+  state_json TEXT NOT NULL,
+  effect_cursor INTEGER NOT NULL DEFAULT 0,
+  attempt INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL,
+  idempotency_key TEXT NOT NULL UNIQUE,
+  resource_key TEXT,
+  available_at TEXT NOT NULL,
+  lease_until TEXT,
+  worker_id TEXT,
+  last_error TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+```
+
+### 8.2 job_effects（outbox）
+
+```sql
+CREATE TABLE job_effects (
+  job_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  effect_name TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  status TEXT NOT NULL,        -- pending/running/done/failed
+  attempt INTEGER NOT NULL DEFAULT 0,
+  idempotency_key TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (job_id, seq)
+);
+```
+
+### 8.3 事务顺序
+
+```text
+BEGIN IMMEDIATE
+  update jobs: state -> next_state, effect_cursor, lease
+  insert job_effects (pending)
+  insert audit/job_event
+COMMIT
+→ execute effect (idempotent)
+BEGIN IMMEDIATE
+  mark effect done
+  update jobs state_json/effect_cursor
+COMMIT
+```
+
+- 不把外部 Provider/Excel/文件 I/O 放在事务内；
+- 效果重复执行由 `job_id + effect_name` 幂等键防护；
+- 已成功效果不因后续失败回滚。
+
+## 9. 效果执行器
+
+- 只执行 `pending` 效果；同一 job 串行；
+- 每个效果有 `timeout`，超时视为可重试；
+- 效果结束写 `done`，再推进 FSM；
+- 效果返回：
+  - `Done`：推进；
+  - `Retryable`：按 `EffectSpec.retry` 退避；
+  - `Terminal`：job failed；
+  - `Cancelled`：停止后续效果；
+- 效果处理器必须幂等；不允许在 handler 内自行 `sleep` 重试；
+- CPU 密集效果通过平台的 blocking lane 执行，不直接 `spawn_blocking`。
+
+## 10. 统一 API / MCP 接入
+
+- HTTP handler 只做认证/DTO/`platform.submit()`；
+- `AgentPlatformHandle` 暴露：
+  ```rust
+  submit(command) -> JobId
+  get(job_id) -> JobView
+  cancel(job_id)
+  ```
+- MCP 作为 `elib mcp`，只调用同一 `AgentPlatformHandle` 或 `elib serve` 的本地 API；
+- **不允许** MCP 自己启动 Worker/连接池写数据库；
+- 若 MCP 是独立进程，推荐让它代理到 `elib serve`，而不是再建一个平台。
+
+## 11. 固定线程与进程调度
+
+```toml
+[runtime]
+worker_threads = 4
+blocking_threads = 8
+interactive_workers = 2
+batch_workers = 1
+maintenance_workers = 1
+job_queue_capacity = 512
+shutdown_grace_seconds = 30
+```
+
+- 一个 `tokio` runtime，线程数固定；
+- 平台启动时校验 `pools.len()`/worker 数与配置一致；
+- 业务模块不得调用 `tokio::spawn`/`thread::spawn`/`spawn_blocking`；
+- CI/代码审查禁止这些调用出现在 `elib-agents`/`elib-api`/业务模块；只有 `elib-runtime` 可以 spawn；
+- 进程信号、优雅停机、租约释放由平台统一处理。
+
+## 12. 可观测性
+
+- `agent_platform_workers{pool}`（固定值）；
+- `jobs_queued{kind,priority}`、`jobs_running{kind}`；
+- `job_state_transitions_total{kind,from,to}`；
+- `effect_duration_seconds{effect}`、`effect_retries_total`；
+- `job_lease_expired_total`；
+- `worker_utilization{pool}`；
+- 所有日志字段带 `job_id`/`state`/`effect`/`worker_id`；
+- `/api/v1/ready` 检查注册表、DB writer、迁移和 Worker 存活。
+
+## 13. 测试矩阵
+
+| 测试 | 断言 |
+| --- | --- |
+| 注册表完整性 | 缺 effect/重复 kind/不可达状态/终态出边 → 启动失败 |
+| FSM 表 | 每个合法转移；非法事件返回错误；终态不可再转移 |
+| 幂等 | 同 idempotency key 只产生一个 job；效果重复执行结果一致 |
+| 租约 | worker 崩溃后 job 重新入队，attempt+1 |
+| outbox | 效果执行前崩溃可重放；已 done 不重放 |
+| 背压 | 队列满返回 `QueueFull`/503 |
+| 取消 | 取消后不执行后续效果 |
+| 停机 | SIGTERM 后停止 claim、完成 grace、释放租约 |
+| 线程 | 启动后线程/worker 数与配置一致 |
+| 性能 | 5 万行导入、导出吞吐、采编 p95 |
+
+## 14. 迁移阶段（在 M11 内细分）
+
+1. **M11-01a**：`elib-jobs` 定义 `AgentDescriptor`/`TransitionRule`/`EffectSpec`/`JobKind`；
+2. **M11-01b**：`AgentCatalog` + 启动校验 + 表驱动单测；
+3. **M11-02**：`AgentPlatform` 固定线程/Worker，空 Agent 可启动；
+4. **M11-03**：jobs/outbox/lease/SqliteJobStore；
+5. **M11-04**：DbWriter 单写；
+6. **M11-05**：ExportAgent 首个业务表；
+7. **M11-06**：AcquisitionAgent；
+8. **M11-07**：Import/Maintenance；
+9. **M11-08**：单二进制和 MCP 代理。
+
+## 15. 需要用户确认
+
+以下问题会改变实现边界，建议先确认：
+
+1. **长任务范围**：采编、导出、导入、维护是否都异步 Job？借出/归还是否保持同步？
+2. **MCP 进程模型**：`elib mcp` 作为 `elib serve` 的本地客户端（共享同一平台/调度），还是允许独立进程各建平台？若要“统一调度”，推荐前者。
+3. **“其他进程访问数据库”**：是要求一个独立 DB 服务进程（IPC），还是仅指同进程其他模块/独立 MCP 通过 `elib-db` 库访问？当前实现是库边界，不是跨进程 DB daemon。
+4. **表驱动注册方式**：显式编译期注册表（推荐，启动校验）还是运行时插件/配置文件注册？
+5. **固定线程默认值**：是否接受 `worker_threads=4, blocking=8, interactive=2, batch=1, maintenance=1`？是否允许配置覆盖但仍不自动扩缩容？
+6. **持久化与一致性**：是否接受 outbox + 至少一次效果（幂等）语义？是否要求跨进程 exactly-once（成本高，不建议）？
+7. **采编默认模式**：202 异步，还是保留 HTTP 等待 Job 完成的兼容模式？
+8. **队列满行为**：503 + Retry-After，还是阻塞等待（不推荐）？

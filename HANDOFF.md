@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 12:40（Asia/Shanghai）
+> 最后更新：2026-12-13 12:55（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -187,6 +187,13 @@
 - `elib-server`、`elib-mcp` 改用 `Database::open` 和异步 Repository trait；不再各自 `open_pool`/`sqlx::migrate!`。
 - 边界规则写入 `AGENTS.md`：除 `elib-db` 外禁止 `use sqlx`、创建 `SqlitePool`、自行迁移；`DESIGN.md` 模块图、`docs/RUNTIME_ARCHITECTURE.md`、ADR-056、TASKS M10-14 已同步。
 - 验证：`cargo check --workspace`、`cargo clippy -D warnings`、61 个 Rust 测试通过；`elib-db` 内 SQL 仓库文件均 ≤500 行。
+
+### 2.21 第二十一段：统一 Agent 平台详细设计（2026-12-13）
+
+- 新增 [docs/AGENT_PLATFORM_DESIGN.md](docs/AGENT_PLATFORM_DESIGN.md)：统一 `AgentPlatform` 持有 JobStore、Scheduler、WorkerPools、FsmEngine、EffectExecutor、Shutdown；业务模块只注册 `AgentDescriptor`（转移表/效果/资源键/超时/重试）和效果处理器，不自建线程/队列/Worker。
+- 设计采用显式表驱动注册 + 启动完整性校验（kind 唯一、状态可达、终态无出边、effect 全覆盖）；采用 jobs + job_effects outbox、租约、幂等键；固定 Worker 池 Interactive/Batch/Maintenance。
+- `AGENTS.md`、`DESIGN.md`、README docs 表、ADR-055 已加链接；`TASKS.md` M11 仍是 TODO，未实现。
+- 需要用户确认：长任务范围、MCP 进程模型、跨进程 DB 语义、注册方式、固定线程默认值、outbox 至少一次语义、采编同步/异步、队列满行为。
 
 ## 3. 需求结论（已确认）
 
