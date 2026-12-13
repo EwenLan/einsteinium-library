@@ -60,6 +60,17 @@ flowchart LR
 - 开发期由 Vite 提供前端热更新，代理 `/api` 到 `8787`；生产期由 Rust 直接托管 `web/admin` 与 `web/mobile`。
 - 手机与 Mac 之间没有中间件；手机直接访问 Mac 的 HTTPS 端口。
 
+### 3.1.1 运行时演进目标
+
+当前仍是“handler 内执行用例”的模型；目标演进为**单程序、多模块、固定线程、多 Worker、异步 Agent + FSM**。完整方案（模块拆分、trait、线程/进程调度、Job 持久化、租约/背压/恢复、迁移阶段）见 [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md)。
+
+关键约束：
+
+- 一个 `elib` 可执行文件，子命令 `serve` / `mcp` / `admin`；
+- tokio worker 线程、blocking 上限、Agent worker 数在启动时固定；
+- 长任务进入有界 Job 队列，FSM 状态持久化，支持租约恢复与幂等；
+- SQLite 写路径单写协调，读走只读连接池。
+
 ### 3.2 逻辑分层
 
 ```mermaid

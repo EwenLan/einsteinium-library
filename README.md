@@ -247,5 +247,6 @@ pnpm --filter @elib/shared test
 | [DECISION.md](DECISION.md) | ADR（标签权限、书目标签、导出、二维码、MCP） |
 | [TASKS.md](TASKS.md) | M0–M10、初始功能纵切片、Backlog |
 | [HANDOFF.md](HANDOFF.md) | 会话上下文、验证记录、下一步、待确认问题 |
+| [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md) | 单程序/固定线程/多 Worker/Agent+FSM 演进方案 |
 | [skills/elib-catalog/SKILL.md](skills/elib-catalog/SKILL.md) | Harness MCP Skill |
 | [mcp.example.json](mcp.example.json) | MCP 注册示例 |

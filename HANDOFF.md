@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 04:10（Asia/Shanghai）
+> 最后更新：2026-12-13 12:15（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -173,6 +173,12 @@
   - 修复远端 Unix `firewall::ensure` 签名，并清理 Windows-only 死代码告警。
 - 前端：mobile CSS 拆为 `styles/base|scanner|screens.css`；Admin/Mobile 主要页面已补具名常量（轮询/防抖/分页/超时等）。`CatalogPanel.tsx` 与 mobile `App.tsx` 仍超过 500 行、组件函数超过 50 行，已登记为 `TASKS.md` M10-13 的剩余项，下一轮继续拆 hooks/子组件。
 - LSP 审计：现有 `MetadataProvider`、`BookRepository`、`UserRepository`、`SessionRepository`、`CoverFetcher`、`PasswordHasher` 与 fake 实现未发现契约不一致；测试 fake 的行为与生产实现一致（找不到返回 `None`，上游错误显式返回错误）。
+
+### 2.19 第十九段：单程序运行时演进方案（2026-12-13）
+
+- 新增 [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md)：单程序 `elib`（serve/mcp/admin）、多 crate 模块、固定 tokio 线程/blocking 上限/Agent worker、有界 Job 队列、租约与恢复、SQLite 单写协调、Agent + FSM、迁移阶段与验收。
+- 新增 ADR-055（Proposed）：固定线程运行时 + 持久化 Job + Agent/FSM；待拍板默认线程数、采编是否强制异步、jobs 持久化、单写延迟取舍、MCP 过渡期。
+- `AGENTS.md` 第 4 节、`DESIGN.md` 3.1.1、`TASKS.md` M11 已同步；当前代码仍是同步 handler 模型，M11 尚未实现，不得在 README 中描述为已可用。
 
 ## 3. 需求结论（已确认）
 

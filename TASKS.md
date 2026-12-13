@@ -267,15 +267,31 @@
 | M10-09 | 单文件发行包 + 运行期证书（`scripts/publish.ps1`、`scripts/publish.sh`） | 一条命令产出单文件可执行程序 + zip（Windows `.exe`，macOS/Linux 无后缀）；**无参数即启动 serve**；空目录释放 config/前端并建库；首次启动自动生成 P-256 CA + 服务器证书 + iOS 描述文件；改 `public_host`/换 IP 重启后自动用原 CA 重签；`auto_generate=false` 时完全交给外部证书；首次启动自动建 `admin`；自检用初始口令真实登录、HTTPS 可用；升级不覆盖已有配置/数据 | M2, M5-08 | M | DONE |
 | M10-10 | Windows 入站防火墙规则（启动即管理员） | release exe 由 build.rs 嵌入 `requireAdministrator` 清单，双击时系统弹一次 UAC、进程从头是管理员，`ensure` 直接调 `netsh`（add/set 幂等，只解析退出码）；端口/profile 未变且规则仍在时用 `<data.dir>/firewall-applied.txt` 跳过；失败只 WARN + 可复制命令，不阻断启动；**已删除**运行期提权/nonce/等待校验与 `firewall-apply` 子命令；debug 构建不带清单（开发与打包自检不受影响）；Linux/macOS 不编译该能力 | M10-09 | M | DONE |
 | M10-11 | IPv4 + IPv6 双栈监听与地址展示 | 默认同时监听 `0.0.0.0` 与 `::`（HTTP/HTTPS 各两个）；两族地址都能打开管理端/手机端；某族监听失败只告警不阻断；证书 SAN 同时含 IPv4 与 IPv6 及 `::1`；终端打印两族 URL + 监听列表；`address_family`（默认 `ipv6`）决定二维码/主地址；只绑回环时 IPv6 收窄为 `::1` | M10-09 | M | DONE |
-| M10-12 | 单端口同源（管理端 / 手机端按路径区分） | 只监听一个端口：/ 管理端、/m/ 手机端、/setup 证书页、/api/v1 接口同源；端口由实际是否启用 HTTPS 决定（
+| M10-12 | 单端口同源（管理端 / 手机端按路径区分） | 只监听一个端口：/ 管理端、/m/ 手机端、/setup 证书页、/api/v1 接口同源；端口由实际是否启用 HTTPS 决定（firewall::web_port() 单一实现，监听/URL/二维码/防火墙共用）；默认 HTTPS 8443，cookie_secure 默认 true；/setup 提示自签证书先点继续；publish 自检覆盖 4 条路径 | M10-11 | M | DONE |
 | M10-13 | 代码质量门禁整改（AGENTS §19） | 后端 Rust 源码已满足文件 ≤500 行、函数 ≤50 行、行宽 ≤120、参数 ≤5；`cargo clippy -D warnings`/61 个 Rust 测试通过。前端剩余：`CatalogPanel.tsx`（约 1105 行/单组件）、`mobile App.tsx`（约 601 行/单组件）待拆分为 hooks + 子组件；前端魔法数字与圈复杂度仍需继续清理。 | M10-12 | L | DOING |
-irewall::web_port() 单一实现，监听/URL/二维码/防火墙共用）；默认 HTTPS 8443，cookie_secure 默认 true；/setup 提示自签证书先点继续；publish 自检覆盖 4 条路径 | M10-11 | M | DONE |
 
 **M10 出口**：管理员可在 30 分钟内完成安装、建账号、导入、打印标签、借还、备份。
 
 ---
 
-## Backlog（v1 之外，按优先级）
+### M11 运行时演进（单程序 / 固定线程 / Agent + FSM）
+
+**目标**：按 [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md) 从同步 handler 模型迁移到单程序固定线程运行时。**当前处于设计阶段，尚未实现。**
+
+| ID | 任务 | 验收标准 | 依赖 | 规模 | 状态 |
+| --- | --- | --- | --- | --- | --- |
+| M11-01 | Job/FSM 契约与新 crate 骨架 | `elib-jobs`、`elib-runtime`、`elib-agents` 编译；FSM 表驱动测试通过；不改现有行为 | M10-13 | L | TODO |
+| M11-02 | 固定线程 RuntimeBuilder | 显式 worker_threads/blocking 上限；启动日志与 metrics 可验证；无自动扩缩容 | M11-01 | M | TODO |
+| M11-03 | jobs 表 + SqliteJobStore + 租约恢复 | 幂等键、priority、lease_until、恢复扫描；队列满 503 | M11-02 | L | TODO |
+| M11-04 | 单写协调器 | 所有写经一个有界队列；并发下无 database is locked；读走只读池 | M11-03 | L | TODO |
+| M11-05 | ExportAgent（首个 FSM） | 导出异步 202；可取消；重启可恢复；文件校验 | M11-03/04 | L | TODO |
+| M11-06 | AcquisitionAgent | 采编 FSM；同 ISBN 资源锁；Provider 失败重试；兼容旧接口 | M11-05 | L | TODO |
+| M11-07 | Import/Maintenance Agent | 5 万行分批恢复；备份/清理；取消 | M11-06 | L | TODO |
+| M11-08 | 单二进制 `elib` + `elib mcp` | serve/mcp/admin 子命令；Harness 配置迁移；发布包一个可执行文件 | M11-02 | M | TODO |
+
+**M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
+
+# Backlog（v1 之外，按优先级）
 
 ### P1 — 下一个版本优先
 

@@ -55,6 +55,7 @@
 | ADR-045 | 登录页/顶栏显示手机端二维码 | Accepted |
 | ADR-046 | 受限书目 MCP server + Harness SKILL | Accepted |
 | ADR-047 | Google Books 使用项目 API key，无 key 不保证配额 | Accepted |
+| ADR-055 | 单程序固定线程运行时 + 持久化 Job + Agent/FSM | Proposed |
 
 ---
 
@@ -875,3 +876,33 @@
 6. 数据目录与备份目标位置（外置盘/NAS）。
 7. 豆瓣移动端接口能否作为正式书目源；若不能，采用付费 API、元数据表格还是只补子集。
 8. 真机（iOS/Android）实时扫码是否通过，是否需要针对具体浏览器调整扫码参数。
+---
+
+## ADR-055 单程序固定线程运行时 + 持久化 Job + Agent/FSM
+
+- **状态**：Proposed（运行时演进方向已确定，参数与迁移批次待拍板）
+- **日期**：2026-12-13
+- **背景**：
+  - 当前 `serve()` 在 handler 内直接执行用例；导入/导出/采编等长任务没有持久化队列、租约、恢复与统一背压。
+  - `elib-server` 与 `elib-mcp` 是两个 bin，配置、数据库连接与发布物重复。
+  - SQLite 多 worker 直接写会放大锁竞争；需要明确的单写模型。
+  - 现有领域状态机只覆盖书目/借阅状态，长流程状态散落在函数内，崩溃后不可恢复。
+- **决策**：
+  - 单程序 `elib`，子命令 `serve` / `mcp` / `admin`；workspace 多 crate 编译进一个可执行文件。
+  - 新增 `elib-jobs`（Job/FSM/Queue 端口）、`elib-runtime`（固定线程/Worker/Scheduler/Shutdown）、`elib-agents`（采编/导出/导入/维护 Agent）。
+  - 启动时固定 tokio worker 线程、blocking 上限与各 Agent worker 数，运行期不扩缩容。
+  - 有界队列 + 优先级 + 租约 + 幂等键 + 指数退避；长任务持久化到 `jobs` 表，崩溃可恢复。
+  - SQLite 写路径收敛到单写协调器；读走只读连接池。
+  - Agent 无共享可变状态；每次 FSM 转移持久化状态，效果幂等；效果与外部调用分离。
+  - API 保留同步兼容层，新增 202 + job id + 轮询/取消接口；MCP 合并为 `elib mcp`。
+- **后果**：
+  - 长任务可恢复、可取消、可背压；HTTP 请求不再被导入/导出拖住。
+  - 交付物收敛为一个 `elib` 二进制；过渡期保留 `elib-mcp` 别名。
+  - SQLite 写吞吐受单写协调器限制，需要分批事务与容量监控。
+  - 运行时复杂度上升，需要 FSM/租约/恢复测试。
+- **被否方案**：
+  - 多进程/外部消息队列：与单机自包含目标冲突，运维成本高。
+  - 继续在 handler 内直接执行长任务：无法可靠恢复/背压/取消。
+  - 动态线程/worker 扩缩容：与“固定线程数”要求冲突，且 SQLite 写竞争不可控。
+  - 直接把 SQLite 换成 PostgreSQL：超出当前单机边界。
+- **待拍板**：固定线程默认值、采编是否强制异步、jobs 是否持久化、单写延迟取舍、`elib-mcp` 过渡期。
