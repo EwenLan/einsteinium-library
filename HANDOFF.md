@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-13 14:45（Asia/Shanghai）
+> 最后更新：2026-12-13 15:00（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -238,6 +238,13 @@
 - H3 定为 `DbService` **闭包作用域事务**：`write_transaction(|tx| ...)`；事务不能逃逸；Transactional effect 用传入事务，External effect 先外部 I/O 再单独提交效果状态。
 - H5 定为强制 `Idempotency-Key` + `command_idempotency` 表：业务写与幂等记录同事务；同 key 同 body 返回首次结果，异 body 409，24h TTL。
 - `docs/AGENT_PLATFORM_DESIGN.md` 新增 19/20/21；TASKS M11-12/13/14/16 更新，M11-16 新增。
+
+### 2.29 第二十九段：command_idempotency 两阶段（2026-12-13）
+
+- 用户决定：command_idempotency 先写 SQLite，后期内存缓存 + 异步 DB 写入释放 IO。
+- 设计明确：Phase 1 SQLite 同事务；Phase 2 内存缓存必须 **write-through**（先 commit 再写缓存），单实例 singleflight；不允许“先返回后异步落库”的 write-behind。
+- 原因：write-behind 有崩溃窗口，会导致借出/归还重复；DbService 异步队列但等待 commit 是安全形态。
+- ADR-060、`docs/AGENT_PLATFORM_DESIGN.md` 21、TASKS M11-16/17 已同步。
 
 ## 3. 需求结论（已确认）
 

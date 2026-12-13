@@ -1077,3 +1077,111 @@ db_writer_priority = "immediate_first"
 - 旧 worker 更新 0 行必须丢弃结果；
 - effect 幂等键 `job_id + effect_seq`；
 - 增加 `lease_expired_total` 指标。
+
+## 21. command_idempotency 的两阶段实施
+
+### 21.1 结论
+
+按“SQLite 先行、缓存后置”推进：
+
+| 阶段 | 实现 | 是否保证幂等 |
+| --- | --- | --- |
+| Phase 1 | 仅 SQLite `command_idempotency`，业务写与记录同事务 | ✅ |
+| Phase 2 | 内存缓存已完成响应 + SQLite write-through | ✅ |
+| Phase 3（可选） | 异步 write-behind 仅用于非关键统计/审计 | ❌ 不用于命令幂等 |
+
+**Phase 2 不能改变 Phase 1 的持久化语义。**
+
+### 21.2 Phase 1：SQLite 同事务
+
+```text
+BEGIN IMMEDIATE
+  INSERT command_idempotency ...
+  execute business write
+  UPDATE command_idempotency response
+COMMIT
+```
+
+- 记录与业务写同事务；
+- commit 后才返回 HTTP 响应；
+- 进程重启后仍可重放；
+- 无需缓存，逻辑最简单；
+- 每次 Immediate 命令会多一次表写入，但换取正确性。
+
+### 21.3 Phase 2：内存缓存 + write-through
+
+允许缓存：
+
+- `(actor_id, idempotency_key)`；
+- `request_hash`；
+- 已完成响应；
+- TTL。
+
+流程：
+
+```text
+1. 先查内存缓存
+   - hit + hash 相同 -> 直接返回首次响应
+   - hit + hash 不同 -> 409
+2. miss -> 查 SQLite
+3. 执行业务 + 幂等记录（同事务）
+4. commit 成功后写入缓存
+5. 返回响应
+```
+
+关键：
+
+- **先 commit，再写 cache**；不能先写 cache 再异步 commit；
+- cache 只是读加速，不是事实源；
+- cache miss 可以从 SQLite 恢复；
+- 单实例内用 per-key singleflight，防止同 key 并发穿透；
+- cache TTL 必须小于等于 DB TTL；
+- 重启后 cache 为空，从 SQLite 重建即可。
+
+### 21.4 什么是安全的“异步 DB 写入”
+
+安全形态：
+
+```text
+HTTP handler
+  -> submit DbCommand 到 DbService 队列
+  -> DbService 在单写 lane 执行事务
+  -> 事务 commit
+  -> oneshot 返回结果
+  -> HTTP 返回
+```
+
+这是“异步执行 + 同步确认”，可以释放调用线程的阻塞，但**不减少一次持久化写入**。
+
+不安全形态：
+
+```text
+HTTP handler
+  -> 更新内存缓存
+  -> 返回 200
+  -> 后台异步写 SQLite
+```
+
+崩溃窗口：
+
+- 业务可能已经提交，但幂等记录未落库；
+- 客户端重试时缓存已丢，SQLite 查不到；
+- 借出/归还可能重复执行。
+
+因此 **write-behind 不能用于 command_idempotency 的正确性路径**。
+
+### 21.5 如果要减少 IO，正确方向
+
+1. **缓存读**：已完成 key 的响应命中内存，避免重复查 SQLite；
+2. **singleflight**：同 key 并发只执行一次；
+3. **短 TTL + 定期清理**：避免表无限增长；
+4. **复用 DbService 单写队列**：合并提交、减少锁竞争，但不能跳过 commit；
+5. **测量收益**：先看 `command_idempotency` 写入占比，再决定是否值得缓存；
+6. 不要把异步 write-behind 当成“减少 IO 又不丢数据”的银弹。
+
+### 21.6 风险
+
+- 缓存与 DB 不一致时，DB 永远是权威；
+- 多进程部署时本地缓存不共享，SQLite 唯一键仍是最终防线；
+- `response_json` 可能含敏感数据，缓存和 DB 都要有 TTL/访问控制；
+- 缓存淘汰/重启不能影响已提交业务，只能回退到 DB 查询。

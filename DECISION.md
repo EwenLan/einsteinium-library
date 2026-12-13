@@ -60,6 +60,7 @@
 | ADR-057 | 统一 Agent 抽象，Immediate/Durable 两种执行模式 | Proposed |
 | ADR-058 | 数据库是平台持有的 DbService actor，不是逐条 SQL 的 Job | Accepted |
 | ADR-059 | Job 状态用 SSE 主动推送，MCP 转 progress notification | Accepted |
+| ADR-060 | command_idempotency 先 SQLite 同事务，后内存缓存 | Accepted |
 
 ---
 
@@ -991,3 +992,21 @@
   - 需要 SSE 连接数限制、代理缓冲配置、事件保留与重放、慢消费者处理；
   - 作业可见性必须按用户/标签校验，不能只凭 job_id。
 - **被否方案**：固定轮询（延迟/负载）；WebSocket（首版过重）；MCP 长轮询（仍是请求循环）。
+---
+
+## ADR-060 command_idempotency 先 SQLite 同事务，后内存缓存
+
+- **状态**：Accepted
+- **日期**：2026-12-13
+- **背景**：借出/归还/保留需要命令去重；早期用 SQLite 表保证正确性，后期希望用内存缓存和异步 DB 写入降低 IO 压力。
+- **决策**：
+  - Phase 1：`command_idempotency` 落 SQLite，与业务写同一事务；
+  - Phase 2：内存缓存已完成响应，采用 **write-through**：先提交 SQLite，再写缓存；
+  - 异步 DB 写入只允许“DbService 异步队列 + 等待 commit 后返回”，不允许“先返回、后落库”的 write-behind；
+  - 缓存是可选的读加速，不是幂等事实源；
+  - 多实例/重启时 SQLite 唯一键仍是最终防线。
+- **后果**：
+  - Phase 1 每次 Immediate 命令多一次 SQLite 写入，但保证崩溃后重试不重复；
+  - Phase 2 降低重复读/查表压力，但不能消除正确性所需的提交；
+  - 任何 write-behind 都不得用于借出/归还/保留。
+- **被否方案**：先返回成功、后台异步写幂等记录（崩溃窗口导致重复）；只用内存幂等（重启丢失）。
