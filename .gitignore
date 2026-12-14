@@ -34,3 +34,6 @@ certs/
 .DS_Store
 *.local
 .idea/
+
+# Go loadtest build cache
+.gocache/

@@ -47,7 +47,7 @@ immediate_max_inflight = 4
 batch_workers = 1
 maintenance_workers = 1
 job_queue_capacity = 512
-completed_job_limit = 4096
+completed_job_limit = 128
 sse_max_connections = 64
 # Durable 队列满只影响 Durable；Immediate 不受影响
 durable_queue_full_behavior = "503"
@@ -55,6 +55,7 @@ shutdown_grace_seconds = 30
 
 [data]
 dir = "data"
+max_connections = 16
 
 [metadata]
 # 优先级：Google Books -> Open Library -> 豆瓣。

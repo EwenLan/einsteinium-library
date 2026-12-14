@@ -91,6 +91,13 @@ impl Default for TlsConfig {
 #[derive(Debug, Deserialize)]
 pub struct DataConfig {
     pub dir: String,
+    /// SQLite 读连接池上限；写事务由 DbActor 串行化。
+    #[serde(default = "default_db_max_connections")]
+    pub max_connections: u32,
+}
+
+fn default_db_max_connections() -> u32 {
+    16
 }
 
 #[derive(Debug, Deserialize)]
