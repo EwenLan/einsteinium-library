@@ -64,6 +64,7 @@ pub async fn get_job(
 pub async fn events(
     State(state): State<Arc<ApiState>>,
     auth: CanQuery,
+    headers: axum::http::HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let _job = load_owned_job(&state, &auth.0, &id).await?;
@@ -75,10 +76,24 @@ pub async fn events(
             "当前 SSE 连接数已达上限，请稍后重试",
         )
     })?;
-    let subscription = state.jobs.subscribe(&id).await.map_err(job_error)?;
+    let last_event_id = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    let subscription = state
+        .jobs
+        .subscribe(&id, last_event_id)
+        .await
+        .map_err(job_error)?;
     let stream = stream! {
         let _permit = permit;
-        yield Ok::<Event, Infallible>(snapshot_event(&subscription.snapshot));
+        if subscription.replay.is_empty() {
+            yield Ok::<Event, Infallible>(snapshot_event(&subscription.snapshot));
+        } else {
+            for event in &subscription.replay {
+                yield Ok::<Event, Infallible>(job_event(event));
+            }
+        }
         if subscription.snapshot.state.is_terminal() {
             return;
         }

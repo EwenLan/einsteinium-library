@@ -1,5 +1,7 @@
 use async_trait::async_trait;
-use elib_jobs::{Artifact, JobClientError, JobService, JobSubmission, JobSubscription, JobView};
+use elib_jobs::{
+    Artifact, JobClientError, JobService, JobStats, JobSubmission, JobSubscription, JobView,
+};
 use serde_json::Value;
 
 use crate::AgentPlatform;
@@ -18,8 +20,12 @@ impl JobService for AgentPlatform {
         AgentPlatform::cancel(self, id).await
     }
 
-    async fn subscribe(&self, id: &str) -> Result<JobSubscription, JobClientError> {
-        AgentPlatform::subscribe(self, id).await
+    async fn subscribe(
+        &self,
+        id: &str,
+        last_event_id: Option<u64>,
+    ) -> Result<JobSubscription, JobClientError> {
+        AgentPlatform::subscribe(self, id, last_event_id).await
     }
 
     async fn artifact(&self, id: &str) -> Result<Option<Artifact>, JobClientError> {
@@ -38,5 +44,9 @@ impl JobService for AgentPlatform {
 
     fn kinds(&self) -> Vec<&'static str> {
         AgentPlatform::kinds(self)
+    }
+
+    async fn stats(&self) -> Result<JobStats, JobClientError> {
+        Ok(AgentPlatform::stats(self).await)
     }
 }

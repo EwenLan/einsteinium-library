@@ -21,7 +21,7 @@ use elib_db::{
 use elib_infra::{
     CoverService, DoubanProvider, GoogleBooksProvider, OpenLibraryProvider, SystemClock,
 };
-use elib_jobs::{ImmediateGate, JobService};
+use elib_jobs::{ImmediateGate, JobService, Readiness};
 use elib_runtime::{AgentPlatform, BlockingPool};
 
 use crate::config::Config;
@@ -128,6 +128,7 @@ struct RuntimeServices {
     covers: Arc<dyn CoverFetcher>,
     auth: Arc<AuthService>,
     commands: Arc<dyn ImmediateCommands>,
+    readiness: Arc<dyn Readiness>,
     bootstrapped: bool,
 }
 
@@ -177,6 +178,7 @@ async fn build_services(
         covers,
         auth,
         commands,
+        readiness: Arc::new(db.clone()),
         bootstrapped,
     })
 }
@@ -230,6 +232,7 @@ fn build_state(
         jobs,
         immediate_gate: Arc::new(ImmediateGate::new(config.runtime.immediate_max_inflight)),
         sse_limiter: elib_api::SseLimiter::new(config.runtime.sse_max_connections),
+        readiness: services.readiness,
         mcp_token: std::env::var("ELIB_MCP_TOKEN").ok().or_else(|| {
             let value = config.mcp.token.trim().to_string();
             (!value.is_empty()).then_some(value)

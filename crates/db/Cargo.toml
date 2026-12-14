@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 elib-domain.workspace = true
 elib-app.workspace = true
+elib-jobs.workspace = true
 
 async-trait.workspace = true
 chrono.workspace = true

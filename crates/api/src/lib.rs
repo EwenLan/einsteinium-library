@@ -9,7 +9,7 @@ use axum::{
 use elib_app::{
     AuthService, CatalogService, CoverFetcher, LoanService, MetadataService, ReservationService,
 };
-use elib_jobs::{ImmediateGate, JobService};
+use elib_jobs::{ImmediateGate, JobService, Readiness};
 
 mod auth;
 mod books;
@@ -37,6 +37,7 @@ pub struct ApiState {
     pub immediate_gate: Arc<ImmediateGate>,
     pub mcp_token: Option<String>,
     pub sse_limiter: SseLimiter,
+    pub readiness: Arc<dyn Readiness>,
     pub version: &'static str,
     pub lan_url: String,
     pub https_enabled: bool,
@@ -47,6 +48,8 @@ pub struct ApiState {
 pub fn router(state: Arc<ApiState>) -> Router {
     Router::new()
         .route("/api/v1/health", get(health::health))
+        .route("/api/v1/ready", get(health::ready))
+        .route("/api/v1/metrics", get(health::metrics))
         .route("/api/v1/auth/login", post(auth::login))
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/me", get(auth::me))

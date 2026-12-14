@@ -13,6 +13,7 @@ use tokio::sync::{Mutex, Notify, broadcast, watch};
 use crate::{RuntimeConfig, worker};
 
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
+const EVENT_HISTORY_PER_JOB: usize = 256;
 
 #[derive(Debug, Error)]
 pub enum PlatformError {
@@ -33,6 +34,7 @@ pub(crate) struct Inner {
     pub(crate) notify: Notify,
     pub(crate) events: broadcast::Sender<JobEvent>,
     pub(crate) artifacts: Mutex<HashMap<String, Artifact>>,
+    pub(crate) history: Mutex<HashMap<String, VecDeque<JobEvent>>>,
     pub(crate) shutdown: watch::Sender<bool>,
 }
 
@@ -107,6 +109,7 @@ impl AgentPlatform {
                 notify: Notify::new(),
                 events,
                 artifacts: Mutex::new(HashMap::new()),
+                history: Mutex::new(HashMap::new()),
                 shutdown,
             }),
         });
@@ -222,10 +225,31 @@ impl AgentPlatform {
         Ok(view)
     }
 
-    pub async fn subscribe(&self, id: &str) -> Result<JobSubscription, JobClientError> {
+    pub async fn subscribe(
+        &self,
+        id: &str,
+        last_event_id: Option<u64>,
+    ) -> Result<JobSubscription, JobClientError> {
         let receiver = self.inner.events.subscribe();
         let snapshot = self.get(id).await?.ok_or(JobClientError::NotFound)?;
-        Ok(JobSubscription { snapshot, receiver })
+        let replay = {
+            let history = self.inner.history.lock().await;
+            history
+                .get(id)
+                .map(|events| {
+                    events
+                        .iter()
+                        .filter(|event| last_event_id.is_none_or(|last| event.seq > last))
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Ok(JobSubscription {
+            snapshot,
+            replay,
+            receiver,
+        })
     }
 
     pub async fn artifact(&self, id: &str) -> Result<Option<Artifact>, JobClientError> {
@@ -234,6 +258,25 @@ impl AgentPlatform {
 
     pub fn kinds(&self) -> Vec<&'static str> {
         self.inner.registry.kinds()
+    }
+
+    pub async fn stats(&self) -> elib_jobs::JobStats {
+        let state = self.inner.state.lock().await;
+        let queued = state
+            .jobs
+            .values()
+            .filter(|record| record.view.state == JobState::Queued)
+            .count();
+        let running = state
+            .jobs
+            .values()
+            .filter(|record| record.view.state == JobState::Running)
+            .count();
+        elib_jobs::JobStats {
+            queued,
+            running,
+            completed_cached: state.completed.len(),
+        }
     }
 
     pub(crate) async fn mark_running(&self, id: &str) {
@@ -307,6 +350,17 @@ impl AgentPlatform {
             let removed = prune_completed(&mut state, id, self.inner.config.completed_job_limit);
             (event, removed)
         };
+        {
+            let mut history = self.inner.history.lock().await;
+            let events = history.entry(id.to_string()).or_default();
+            events.push_back(event.clone());
+            while events.len() > EVENT_HISTORY_PER_JOB {
+                events.pop_front();
+            }
+            for old in &removed {
+                history.remove(old);
+            }
+        }
         if !removed.is_empty() {
             let mut artifacts = self.inner.artifacts.lock().await;
             for old in removed {

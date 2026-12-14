@@ -3,6 +3,7 @@ use serde_json::Value;
 use thiserror::Error;
 
 use crate::{Artifact, JobEvent, JobView};
+use serde::Serialize;
 
 #[derive(Debug, Clone)]
 pub struct JobSubmission {
@@ -11,9 +12,17 @@ pub struct JobSubmission {
     pub payload: Value,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct JobStats {
+    pub queued: usize,
+    pub running: usize,
+    pub completed_cached: usize,
+}
+
 #[derive(Debug)]
 pub struct JobSubscription {
     pub snapshot: JobView,
+    pub replay: Vec<JobEvent>,
     pub receiver: tokio::sync::broadcast::Receiver<JobEvent>,
 }
 
@@ -38,7 +47,11 @@ pub trait JobService: Send + Sync {
     async fn submit(&self, submission: JobSubmission) -> Result<JobView, JobClientError>;
     async fn get(&self, id: &str) -> Result<Option<JobView>, JobClientError>;
     async fn cancel(&self, id: &str) -> Result<JobView, JobClientError>;
-    async fn subscribe(&self, id: &str) -> Result<JobSubscription, JobClientError>;
+    async fn subscribe(
+        &self,
+        id: &str,
+        last_event_id: Option<u64>,
+    ) -> Result<JobSubscription, JobClientError>;
     async fn artifact(&self, id: &str) -> Result<Option<Artifact>, JobClientError>;
     async fn execute_immediate(
         &self,
@@ -47,4 +60,11 @@ pub trait JobService: Send + Sync {
         payload: Value,
     ) -> Result<Value, JobClientError>;
     fn kinds(&self) -> Vec<&'static str>;
+    async fn stats(&self) -> Result<JobStats, JobClientError>;
+}
+
+/// 只读就绪探针；用于 /api/v1/ready。
+#[async_trait]
+pub trait Readiness: Send + Sync {
+    async fn check(&self) -> Result<(), String>;
 }

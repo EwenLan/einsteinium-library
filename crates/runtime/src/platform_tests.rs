@@ -139,7 +139,7 @@ mod tests {
             })
             .await
             .expect("submit");
-        let mut subscription = platform.subscribe(&view.id).await.expect("subscribe");
+        let mut subscription = platform.subscribe(&view.id, None).await.expect("subscribe");
         let terminal = timeout(Duration::from_secs(2), async {
             loop {
                 if let Ok(event) = subscription.receiver.recv().await

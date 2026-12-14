@@ -166,5 +166,16 @@ impl Database {
     }
 }
 
+#[async_trait::async_trait]
+impl elib_jobs::Readiness for Database {
+    async fn check(&self) -> Result<(), String> {
+        sqlx::query_scalar::<_, i64>("SELECT 1")
+            .fetch_one(self.pool())
+            .await
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+}
+
 #[cfg(test)]
 mod immediate_commands_tests;
