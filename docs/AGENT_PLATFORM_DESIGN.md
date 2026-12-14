@@ -1440,3 +1440,12 @@ reserve/release 重放 -> 首次结果
 - `command_idempotency` 启动时清理过期记录；
 - SSE 全局连接上限 `runtime.sse_max_connections` 默认 64，满时 503 `SSE_BUSY`；
 - 新增 `scripts/systemd/elib.service` 与安装说明，支持用户级 systemd 和 `ELIB_MCP_TOKEN` 环境文件；Linux 192.168.1.25 已安装并启用 `elib.service`（linger=yes）。
+
+
+## 28. SSE 重放、readiness 与 metrics（2026-12-15）
+
+- 每个 Job 在内存保留最近 256 条事件；`subscribe(id, Last-Event-ID)` 返回 replay + live；
+- API SSE 支持 `Last-Event-ID` 请求头；无重放时先发 snapshot；
+- `/api/v1/ready` 检查数据库 `SELECT 1` 和 JobService 可用；
+- `/api/v1/metrics`（需 CanQuery）返回 JobStats：queued/running/completed_cached；
+- 进程重启后 Job/事件仍丢失（已接受的内存模式）。

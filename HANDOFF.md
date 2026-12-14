@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-15 02:35（Asia/Shanghai）
+> 最后更新：2026-12-15 02:55（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -369,6 +369,12 @@
 - 修复：IPv6 监听使用 `socket2` 创建并显式设置 `IPV6_V6ONLY=1`；IPv4/IPv6 可同时监听同一端口。
 - 本地验证：`0.0.0.0:8443` 与 `[::]:8443` 同时 LISTEN，`https://[::1]:8443/api/v1/health` 返回 ok。
 - 远程服务器已拉取、release 重建并重启 `elib.service`；`ss` 显示 `0.0.0.0:8443` 与 `[::]:8443` 同时监听，IPv6 健康检查正常。
+
+### 2.47 第四十七段：SSE 重放与 readiness/metrics（2026-12-15）
+
+- SSE 订阅支持 `Last-Event-ID`，每 Job 内存保留 256 条事件；无 replay 时发 snapshot；
+- `/api/v1/ready` 检查 DB；`/api/v1/metrics` 返回 queued/running/completed_cached；
+- 79 个 Rust 测试通过，clippy 通过。
 
 ## 3. 需求结论（已确认）
 

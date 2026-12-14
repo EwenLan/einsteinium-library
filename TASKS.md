@@ -295,7 +295,7 @@
 | M11-12 | 运行时加固：单实例锁/Immediate 闸门/命令幂等 | 单实例 `data/elib.lock`；独立 Immediate Worker/最大并发；强制 Idempotency-Key；DbWriter Immediate 优先 | M11-04 | L | DOING（锁/幂等/API 闸门/优先级写闸门完成；旧 Repository 接入待补） |
 | M11-13 | 内存 Job 所有权与并发安全 | Mutex/mpsc claim 唯一；Worker panic 重入队；进程崩溃全部丢失；无 lease/fencing | M11-03 | M | TODO |
 | M11-14 | DbTransaction 闭包接口与 Repository 改造 | write_transaction 闭包；Transactional/External effect；Repository 接事务；禁止事务逃逸/外部 I/O | M11-10 | L | DOING（闭包事务已用于 Immediate 命令；全 Repository 改造待补） |
-| M11-15 | MCP service token / SSE ACL | 专用 principal；job 可见性；进程内 Last-Event-ID；重启 404；连接限制 | M11-11 | L | DOING（MCP HTTP + token + SSE 连接上限已完成；Last-Event-ID 待补） |
+| M11-15 | MCP service token / SSE ACL | 专用 principal；job 可见性；进程内 Last-Event-ID；重启 404；连接限制 | M11-11 | L | DONE（MCP HTTP/token、SSE ACL/连接上限/Last-Event-ID 已完成） |
 | M11-16 | Immediate 命令幂等 Phase 1（SQLite） | command_idempotency 同事务写业务+记录；同 key 重放；409 冲突；TTL；无 write-behind | M11-12 | L | DONE（借出/归还/保留/释放） |
 | M11-17 | command_idempotency Phase 2（缓存，后续 Backlog） | 内存 LRU + singleflight；SQLite write-through；先 commit 后写缓存；命中重放；当前版本不做 | M11-16 | M | BACKLOG |
 
