@@ -309,10 +309,12 @@ impl AgentPlatform {
             record.view.state = JobState::Failed;
             record.view.error = Some(JobErrorView {
                 code: "JOB_FAILED".to_string(),
-                message,
+                message: message.clone(),
             });
             record.view.updated_at = Utc::now().to_rfc3339();
         }
+        drop(state);
+        tracing::error!(job_id = %id, error = %message, "Job 失败");
     }
 
     pub(crate) async fn set_progress(&self, id: &str, progress: JobProgress) {

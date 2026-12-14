@@ -134,6 +134,7 @@ pub async fn download(
 ) -> Result<Response, ApiError> {
     let _job = load_owned_job(&state, &auth.0, &id).await?;
     let Some(artifact) = state.jobs.artifact(&id).await.map_err(job_error)? else {
+        tracing::warn!(job_id = %id, "下载时产物不存在");
         return Err(ApiError::new(
             StatusCode::NOT_FOUND,
             "JOB_ARTIFACT_NOT_FOUND",
