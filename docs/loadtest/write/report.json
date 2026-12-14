@@ -1,0 +1,38 @@
+{
+  "mode": "write",
+  "concurrency": 8,
+  "duration_sec": 15.085956428,
+  "books": 6,
+  "totals": {
+    "count": 7160,
+    "success": 7160,
+    "errors": 0,
+    "rps": 474.6135940516718,
+    "p50_ms": 16.004,
+    "p95_ms": 23.942,
+    "p99_ms": 24.126,
+    "max_ms": 54.155
+  },
+  "endpoints": {
+    "borrow": {
+      "count": 3580,
+      "success": 3580,
+      "errors": 0,
+      "rps": 237.3067970258359,
+      "p50_ms": 16.006,
+      "p95_ms": 23.943,
+      "p99_ms": 24.141,
+      "max_ms": 48.245
+    },
+    "return": {
+      "count": 3580,
+      "success": 3580,
+      "errors": 0,
+      "rps": 237.3067970258359,
+      "p50_ms": 16.003,
+      "p95_ms": 23.939,
+      "p99_ms": 24.112,
+      "max_ms": 54.155
+    }
+  }
+}

@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-15 03:50（Asia/Shanghai）
+> 最后更新：2026-12-15 04:00（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -389,6 +389,14 @@
 - 采编 ISBN 与增藏按步骤发送 `notifications/progress`；
 - 保持工具边界，不新增 Job 工具；远程需重建 release；
 - 78 个 Rust 测试通过，clippy 通过。
+
+### 2.50 第五十段：Go 压测套件与性能修复（2026-12-15）
+
+- 新增 `tools/loadtest` Go 压测套件，覆盖 read/write/export/mixed，采集 p50/p95/p99、错误分类与 journalctl；
+- 发现并修复 SSE 全局广播串流：按 job_id 过滤后导出 902 个 Job 全部成功；临时放大的 completed_job_limit 已恢复 128；
+- SQLite 读连接池 5→16（`[data].max_connections` 可配置）：读压测 3258→6092 RPS，p95 41.35→3.52ms；
+- 报告：`docs/LOADTEST_REPORT.md`；原始结果：`docs/loadtest/`；
+- 服务器已部署最终版本并 systemd active；79 个 Rust 测试通过；5 万册完整基准仍待 M10-01。
 
 ## 3. 需求结论（已确认）
 

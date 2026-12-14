@@ -1,0 +1,6 @@
+mode=export concurrency=8 duration=5.04s books=6
+total: count=3608 success=3608 errors=0 rps=716.53 p50=40.41ms p95=43.47ms p99=82.83ms max=84.89ms
+export_download                  count=902    ok=902    err=0     rps=179.13  p50=0.85    p95=41.18   p99=41.83   max=43.29  ms
+export_e2e                       count=902    ok=902    err=0     rps=179.13  p50=42.92   p95=82.51   p99=84.07   max=84.89  ms
+export_sse                       count=902    ok=902    err=0     rps=179.13  p50=40.85   p95=41.87   p99=42.79   max=43.75  ms
+export_submit                    count=902    ok=902    err=0     rps=179.13  p50=0.89    p95=41.70   p99=42.08   max=42.82  ms

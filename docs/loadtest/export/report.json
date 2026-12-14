@@ -1,0 +1,58 @@
+{
+  "mode": "export",
+  "concurrency": 8,
+  "duration_sec": 5.035410482,
+  "books": 6,
+  "totals": {
+    "count": 3608,
+    "success": 3608,
+    "errors": 0,
+    "rps": 716.5254973546763,
+    "p50_ms": 40.407,
+    "p95_ms": 43.465,
+    "p99_ms": 82.827,
+    "max_ms": 84.89
+  },
+  "endpoints": {
+    "export_download": {
+      "count": 902,
+      "success": 902,
+      "errors": 0,
+      "rps": 179.13137433866908,
+      "p50_ms": 0.851,
+      "p95_ms": 41.18,
+      "p99_ms": 41.828,
+      "max_ms": 43.294
+    },
+    "export_e2e": {
+      "count": 902,
+      "success": 902,
+      "errors": 0,
+      "rps": 179.13137433866908,
+      "p50_ms": 42.922,
+      "p95_ms": 82.509,
+      "p99_ms": 84.07,
+      "max_ms": 84.89
+    },
+    "export_sse": {
+      "count": 902,
+      "success": 902,
+      "errors": 0,
+      "rps": 179.13137433866908,
+      "p50_ms": 40.852,
+      "p95_ms": 41.872,
+      "p99_ms": 42.794,
+      "max_ms": 43.753
+    },
+    "export_submit": {
+      "count": 902,
+      "success": 902,
+      "errors": 0,
+      "rps": 179.13137433866908,
+      "p50_ms": 0.894,
+      "p95_ms": 41.695,
+      "p99_ms": 42.081,
+      "max_ms": 42.821
+    }
+  }
+}

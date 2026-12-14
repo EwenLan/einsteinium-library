@@ -1,0 +1,9 @@
+Linux fedora 7.3.8-200.fc44.x86_64 #1 SMP PREEMPT_DYNAMIC Sun Dec  6 18:00:04 UTC 2026 x86_64 GNU/Linux
+6
+               total        used        free      shared  buff/cache   available
+Mem:            15Gi       2.2Gi       9.9Gi       200Mi       3.9Gi        13Gi
+Swap:           16Gi       1.8Gi        14Gi
+LISTEN 0      128          0.0.0.0:8443       0.0.0.0:*   
+LISTEN 0      128             [::]:8443          [::]:*   
+ActiveEnterTimestamp=Tue 2026-12-15 03:07:38 CST
+active

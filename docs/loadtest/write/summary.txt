@@ -1,0 +1,4 @@
+mode=write concurrency=8 duration=15.09s books=6
+total: count=7160 success=7160 errors=0 rps=474.61 p50=16.00ms p95=23.94ms p99=24.13ms max=54.16ms
+borrow                           count=3580   ok=3580   err=0     rps=237.31  p50=16.01   p95=23.94   p99=24.14   max=48.24  ms
+return                           count=3580   ok=3580   err=0     rps=237.31  p50=16.00   p95=23.94   p99=24.11   max=54.16  ms

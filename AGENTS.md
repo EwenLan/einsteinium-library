@@ -38,7 +38,7 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 - **尚未实现**：副本/馆藏码/位置（目前用书目计数表达多册）、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、书目/流通列表仍为 3 秒轮询（导出 Job 已用 SSE）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
 - **数据库边界**：所有 SQLite 打开、迁移、连接池与 SQL 仓库都在 `elib-db`；`elib-server`/`elib-mcp`/`elib-api`/`elib-infra` 不再直接依赖 `sqlx` 或创建 `SqlitePool`。
 - **运行时演进方向**：单程序 `elib`（serve/mcp/admin）、固定线程与 Worker、内存 JobScheduler、Immediate/Durable Agent + FSM；设计见 `docs/RUNTIME_ARCHITECTURE.md` 与 `docs/AGENT_PLATFORM_DESIGN.md`；当前已有内存 Agent 平台与异步导出 Job/SSE；借还保留已接入 Immediate Agent（统一 AgentPlatform）、SQLite 同事务命令幂等与 Immediate 闸门；启动持有 `data/elib.lock`；MCP 已改为 `elib serve` 本地 HTTP 客户端（Bearer 服务令牌），完整迁移按 `TASKS.md` M11 执行。
-- 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（Windows 发行打包）、`pnpm package:unix`（macOS/Linux 发行打包）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`。其余命令是目标契约，随 M1+ 落地。
+- 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（Windows 发行打包）、`pnpm package:unix`（macOS/Linux 发行打包）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`；Go 压测套件见 `tools/loadtest`。其余命令是目标契约，随 M1+ 落地。
 - 严禁在 README、HANDOFF 或提交信息中把未实现功能描述为已可用。
 
 ## 5. v1 产品边界

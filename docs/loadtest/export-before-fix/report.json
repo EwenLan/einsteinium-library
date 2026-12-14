@@ -1,0 +1,67 @@
+{
+  "mode": "export",
+  "concurrency": 4,
+  "duration_sec": 10.012360467,
+  "books": 6,
+  "totals": {
+    "count": 3804,
+    "success": 3762,
+    "errors": 42,
+    "rps": 379.93038829731535,
+    "p50_ms": 1.888,
+    "p95_ms": 42.502,
+    "p99_ms": 43.252,
+    "max_ms": 85.125,
+    "error_types": {
+      "HTTP 404: 任务尚未完成或文件已随重启丢失": 42
+    }
+  },
+  "endpoints": {
+    "export_download": {
+      "count": 951,
+      "success": 930,
+      "errors": 21,
+      "rps": 94.98259707432884,
+      "p50_ms": 0.666,
+      "p95_ms": 2.767,
+      "p99_ms": 41.203,
+      "max_ms": 42.271,
+      "error_types": {
+        "HTTP 404: 任务尚未完成或文件已随重启丢失": 21
+      }
+    },
+    "export_e2e": {
+      "count": 951,
+      "success": 930,
+      "errors": 21,
+      "rps": 94.98259707432884,
+      "p50_ms": 42.058,
+      "p95_ms": 43.159,
+      "p99_ms": 83.04,
+      "max_ms": 85.125,
+      "error_types": {
+        "HTTP 404: 任务尚未完成或文件已随重启丢失": 21
+      }
+    },
+    "export_sse": {
+      "count": 951,
+      "success": 951,
+      "errors": 0,
+      "rps": 94.98259707432884,
+      "p50_ms": 40.734,
+      "p95_ms": 41.492,
+      "p99_ms": 41.837,
+      "max_ms": 42.015
+    },
+    "export_submit": {
+      "count": 951,
+      "success": 951,
+      "errors": 0,
+      "rps": 94.98259707432884,
+      "p50_ms": 0.518,
+      "p95_ms": 41.226,
+      "p99_ms": 41.461,
+      "max_ms": 41.877
+    }
+  }
+}

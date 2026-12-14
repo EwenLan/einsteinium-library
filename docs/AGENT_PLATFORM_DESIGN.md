@@ -1466,3 +1466,11 @@ reserve/release 重放 -> 首次结果
 - `create_book_from_isbn` / `add_book_copies` 按步骤发送 `notifications/progress`；
 - MCP 工具仍全部是同步 HTTP，未新增 Job 工具；
 - 远程服务器需拉取最新代码并重建 release；systemd 服务已就绪。
+
+
+## 31. Go 压测与 SSE 修复（2026-12-15）
+
+- 新增 `tools/loadtest`：Go 标准库并发压测，读/写/导出/混合场景，记录 p50/p95/p99 与错误分类，并收集 systemd 日志；
+- 压测发现 SSE 事件为全局广播，导致订阅者收到其他 Job 的终态；已按 `job_id` 过滤，导出下载 404 从 21/951 降为 0；
+- `AuthService` 每请求多次 DB 读，SQLite 读连接池由 5 提升到可配置 16，读压测 3258→6092 RPS、p95 41.35→3.52ms；
+- 5 万册完整基准仍待按 M10-01 补齐。

@@ -223,7 +223,7 @@ config.toml                    启动目录配置
 ## 验证
 
 ```bash
-cargo test --workspace        # 78 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
+cargo test --workspace        # 79 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
 pnpm typecheck                # 两个 app + 两个 package
 pnpm --filter @elib/shared test
 ```
@@ -242,6 +242,17 @@ pnpm --filter @elib/shared test
 - 服务监听 `0.0.0.0` 仅为手机访问；只用于可信局域网，禁止映射到公网。
 - 证书、数据库、`node_modules`、`target` 均不提交；数据在 `data/`，证书在 `certs/`。
 
+## 性能压测
+
+仓库提供 Go 压测套件 [`tools/loadtest`](tools/loadtest/README.md)，覆盖读、借还、导出 Job/SSE、混合场景，输出 RPS、p50/p95/p99、错误分类，并可调用 `journalctl` 收集服务端日志。
+
+```bash
+cd tools/loadtest
+GOCACHE="$PWD/../../.gocache" GOOS=linux GOARCH=amd64 go build   -o ../../dist/elib-loadtest-linux-amd64 .
+```
+
+测试结果与优化方案见 [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md)。当前生产服务器识别出并修复了 SSE 事件广播串流和 SQLite 读连接池竞争；5 万册完整容量基准仍需按 M10-01 补充。
+
 ## 文档
 
 | 文件 | 内容 |
@@ -253,5 +264,6 @@ pnpm --filter @elib/shared test
 | [HANDOFF.md](HANDOFF.md) | 会话上下文、验证记录、下一步、待确认问题 |
 | [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md) | 单程序/固定线程/多 Worker/Agent+FSM 演进方案 |
 | [docs/AGENT_PLATFORM_DESIGN.md](docs/AGENT_PLATFORM_DESIGN.md) | 统一 Agent 平台、表驱动 FSM、Worker 调度与 outbox 详细设计 |
+| [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md) | Go 压测套件结果、根因分析与优化方案 |
 | [skills/elib-catalog/SKILL.md](skills/elib-catalog/SKILL.md) | Harness MCP Skill |
 | [mcp.example.json](mcp.example.json) | MCP 注册示例 |

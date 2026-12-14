@@ -256,7 +256,7 @@
 
 | ID | 任务 | 验收标准 | 依赖 | 规模 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| M10-01 | 5 万数据性能基准与优化 | 搜索/借出/导入达到预算；记录查询计划 | M6-06 | M | TODO |
+| M10-01 | 5 万数据性能基准与优化 | 搜索/借出/导入达到预算；记录查询计划 | M6-06 | M | DOING（Go 压测套件与小数据集基线完成；5 万册待补） |
 | M10-02 | 安全自查（OWASP 清单） | CSRF/越权/注入/上传/日志逐项通过；问题修复 | M2..M9 | M | TODO |
 | M10-03 | E2E 套件（4 条主流程） | CI 可跑；失败可定位；数据隔离 | M9 | L | TODO |
 | M10-04 | 无障碍与响应式检查 | 键盘可完成借还；对比度；移动端 360 px 无横向滚动 | M5 | M | TODO |
@@ -298,6 +298,7 @@
 | M11-15 | MCP service token / SSE ACL | 专用 principal；job 可见性；进程内 Last-Event-ID；重启 404；连接限制 | M11-11 | L | DONE（MCP HTTP/token、SSE ACL/连接上限/Last-Event-ID 已完成） |
 | M11-16 | Immediate 命令幂等 Phase 1（SQLite） | command_idempotency 同事务写业务+记录；同 key 重放；409 冲突；TTL；无 write-behind | M11-12 | L | DONE（借出/归还/保留/释放） |
 | M11-17 | command_idempotency Phase 2（缓存，后续 Backlog） | 内存 LRU + singleflight；SQLite write-through；先 commit 后写缓存；命中重放；当前版本不做 | M11-16 | M | BACKLOG |
+| M11-18 | Go 性能压测套件 | 读/写/导出/混合并发；延迟分位与错误分类；journalctl 日志；报告与优化方案 | M11-15 | M | DONE（`tools/loadtest`；小数据集基线，5 万基准待补） |
 
 **M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
 

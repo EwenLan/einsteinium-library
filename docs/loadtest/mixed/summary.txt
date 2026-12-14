@@ -1,0 +1,13 @@
+mode=mixed concurrency=16 duration=15.08s books=6
+total: count=28068 success=28068 errors=0 rps=1861.51 p50=0.90ms p95=43.77ms p99=50.37ms max=85.94ms
+/api/v1/books?limit=20           count=4552   ok=4552   err=0     rps=301.90  p50=2.09    p95=42.56   p99=43.43   max=44.93  ms
+/api/v1/health                   count=4552   ok=4552   err=0     rps=301.90  p50=0.25    p95=0.72    p99=40.94   max=42.57  ms
+/api/v1/metrics                  count=4552   ok=4552   err=0     rps=301.90  p50=0.79    p95=41.14   p99=41.80   max=44.09  ms
+/api/v1/ready                    count=4552   ok=4552   err=0     rps=301.90  p50=0.40    p95=40.40   p99=41.23   max=42.50  ms
+/api/v1/tags                     count=4552   ok=4552   err=0     rps=301.90  p50=0.97    p95=41.36   p99=41.97   max=44.27  ms
+borrow                           count=1330   ok=1330   err=0     rps=88.21   p50=43.47   p95=52.30   p99=57.43   max=63.22  ms
+export_download                  count=662    ok=662    err=0     rps=43.90   p50=1.00    p95=41.17   p99=42.16   max=42.94  ms
+export_e2e                       count=662    ok=662    err=0     rps=43.90   p50=42.73   p95=45.20   p99=84.53   max=85.94  ms
+export_sse                       count=662    ok=662    err=0     rps=43.90   p50=1.98    p95=42.14   p99=43.09   max=44.48  ms
+export_submit                    count=662    ok=662    err=0     rps=43.90   p50=0.89    p95=41.30   p99=41.86   max=43.27  ms
+return                           count=1330   ok=1330   err=0     rps=88.21   p50=43.25   p95=51.76   p99=59.26   max=63.66  ms
