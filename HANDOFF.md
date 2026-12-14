@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-14 02:00（Asia/Shanghai）
+> 最后更新：2026-12-15 02:35（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -362,6 +362,13 @@
 - 远程 192.168.1.25 已安装用户级 `elib.service`，release 二进制运行，`enabled` 且 `Linger=yes`；
 - `~/.config/elib.env` 0600 保存 `ELIB_MCP_TOKEN`；`elib-mcp` 通过 systemd 管理的 server 验证 `list_tags` 成功；
 - Job 完成 LRU、SSE 连接上限、启动幂等清理已上线；79 个 Rust 测试通过。
+
+### 2.46 第四十六段：Linux IPv6 监听修复（2026-12-15）
+
+- 根因：Linux `net.ipv6.bindv6only=0`，先绑 `0.0.0.0:8443` 后，IPv6 `::` 默认是双栈套接字，与 IPv4 端口冲突，报 `Address already in use`。
+- 修复：IPv6 监听使用 `socket2` 创建并显式设置 `IPV6_V6ONLY=1`；IPv4/IPv6 可同时监听同一端口。
+- 本地验证：`0.0.0.0:8443` 与 `[::]:8443` 同时 LISTEN，`https://[::1]:8443/api/v1/health` 返回 ok。
+- 远程服务器待拉取并重启 systemd 服务。
 
 ## 3. 需求结论（已确认）
 
