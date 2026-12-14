@@ -368,7 +368,7 @@
 - 根因：Linux `net.ipv6.bindv6only=0`，先绑 `0.0.0.0:8443` 后，IPv6 `::` 默认是双栈套接字，与 IPv4 端口冲突，报 `Address already in use`。
 - 修复：IPv6 监听使用 `socket2` 创建并显式设置 `IPV6_V6ONLY=1`；IPv4/IPv6 可同时监听同一端口。
 - 本地验证：`0.0.0.0:8443` 与 `[::]:8443` 同时 LISTEN，`https://[::1]:8443/api/v1/health` 返回 ok。
-- 远程服务器待拉取并重启 systemd 服务。
+- 远程服务器已拉取、release 重建并重启 `elib.service`；`ss` 显示 `0.0.0.0:8443` 与 `[::]:8443` 同时监听，IPv6 健康检查正常。
 
 ## 3. 需求结论（已确认）
 
