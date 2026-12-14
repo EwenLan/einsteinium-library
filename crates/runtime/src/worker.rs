@@ -65,15 +65,11 @@ async fn run_job(platform: &Arc<AgentPlatform>, job_id: &str) {
     }
     match output {
         Ok(output) => {
-            tracing::info!(job_id, "worker: before register");
             if let Some(artifact) = output.artifact {
                 platform.register_artifact(job_id, artifact).await;
             }
-            tracing::info!(job_id, "worker: after register");
             platform.mark_succeeded(job_id, output.result).await;
-            tracing::info!(job_id, "worker: after mark_succeeded");
             platform.publish_view(job_id).await;
-            tracing::info!(job_id, "worker: after publish");
         }
         Err(error) => {
             platform.mark_failed(job_id, error.to_string()).await;

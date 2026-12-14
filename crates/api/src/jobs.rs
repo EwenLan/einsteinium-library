@@ -101,6 +101,9 @@ pub async fn events(
         loop {
             match receiver.recv().await {
                 Ok(event) => {
+                    if event.job_id != id {
+                        continue;
+                    }
                     let terminal = event.state.is_terminal();
                     yield Ok(job_event(&event));
                     if terminal {
