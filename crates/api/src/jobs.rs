@@ -101,7 +101,7 @@ pub async fn events(
         loop {
             match receiver.recv().await {
                 Ok(event) => {
-                    if event.job_id != id {
+                    if !event_belongs_to_job(&event, &id) {
                         continue;
                     }
                     let terminal = event.state.is_terminal();
@@ -243,6 +243,10 @@ fn job_error(error: JobClientError) -> ApiError {
     }
 }
 
+fn event_belongs_to_job(event: &JobEvent, job_id: &str) -> bool {
+    event.job_id == job_id
+}
+
 fn job_not_found() -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
@@ -250,4 +254,24 @@ fn job_not_found() -> ApiError {
         "任务不存在",
         "任务可能已完成清理，或服务重启后任务已丢失",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_events_from_other_jobs() {
+        let event = JobEvent {
+            seq: 1,
+            job_id: "job-a".to_string(),
+            state: elib_jobs::JobState::Succeeded,
+            progress: None,
+            result: None,
+            error: None,
+            occurred_at: String::new(),
+        };
+        assert!(event_belongs_to_job(&event, "job-a"));
+        assert!(!event_belongs_to_job(&event, "job-b"));
+    }
 }
