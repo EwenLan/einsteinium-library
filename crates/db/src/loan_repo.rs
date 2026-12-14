@@ -20,37 +20,44 @@ impl SqliteLoanRepository {
 #[async_trait]
 impl LoanRepository for SqliteLoanRepository {
     async fn create(&self, loan: &Loan) -> Result<(), LoanRepositoryError> {
-        let result = sqlx::query(
-            r#"
-            INSERT INTO loans (
-                id, book_id, borrower_name, borrowed_at, due_at, returned_at,
-                status, operator_id, return_operator_id, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&loan.id)
-        .bind(&loan.book_id)
-        .bind(&loan.borrower_name)
-        .bind(&loan.borrowed_at)
-        .bind(&loan.due_at)
-        .bind(&loan.returned_at)
-        .bind(loan.status.as_str())
-        .bind(&loan.operator_id)
-        .bind(&loan.return_operator_id)
-        .bind(&loan.created_at)
-        .execute(self.db.pool())
-        .await;
+        let loan = loan.clone();
+        self.db
+            .write_transaction::<(), LoanRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        r#"
+                        INSERT INTO loans (
+                            id, book_id, borrower_name, borrowed_at, due_at, returned_at,
+                            status, operator_id, return_operator_id, created_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        "#,
+                    )
+                    .bind(&loan.id)
+                    .bind(&loan.book_id)
+                    .bind(&loan.borrower_name)
+                    .bind(&loan.borrowed_at)
+                    .bind(&loan.due_at)
+                    .bind(&loan.returned_at)
+                    .bind(loan.status.as_str())
+                    .bind(&loan.operator_id)
+                    .bind(&loan.return_operator_id)
+                    .bind(&loan.created_at)
+                    .execute(&mut *tx)
+                    .await;
 
-        match result {
-            Ok(_) => Ok(()),
-            Err(sqlx::Error::Database(error))
-                if error.message().contains("INVALID_HOLDINGS")
-                    || error.message().contains("BOOK_NOT_ACTIVE") =>
-            {
-                Err(LoanRepositoryError::NoAvailableCopy)
-            }
-            Err(error) => Err(LoanRepositoryError::Database(error.to_string())),
-        }
+                    match result {
+                        Ok(_) => Ok(()),
+                        Err(sqlx::Error::Database(error))
+                            if error.message().contains("INVALID_HOLDINGS")
+                                || error.message().contains("BOOK_NOT_ACTIVE") =>
+                        {
+                            Err(LoanRepositoryError::NoAvailableCopy)
+                        }
+                        Err(error) => Err(LoanRepositoryError::Database(error.to_string())),
+                    }
+                })
+            })
+            .await
     }
 
     async fn find_by_id(&self, id: &str) -> Result<Option<Loan>, LoanRepositoryError> {
@@ -76,21 +83,28 @@ impl LoanRepository for SqliteLoanRepository {
         returned_at: DateTime<Utc>,
         operator_id: &str,
     ) -> Result<bool, LoanRepositoryError> {
-        let result = sqlx::query(
-            r#"
-            UPDATE loans
-            SET returned_at = ?, status = 'returned', return_operator_id = ?
-            WHERE id = ? AND status = 'active'
-            "#,
-        )
-        .bind(returned_at.to_rfc3339())
-        .bind(operator_id)
-        .bind(id)
-        .execute(self.db.pool())
-        .await
-        .map_err(db_error)?;
-
-        Ok(result.rows_affected() == 1)
+        let id = id.to_string();
+        let operator_id = operator_id.to_string();
+        self.db
+            .write_transaction::<bool, LoanRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        r#"
+                        UPDATE loans
+                        SET returned_at = ?, status = 'returned', return_operator_id = ?
+                        WHERE id = ? AND status = 'active'
+                        "#,
+                    )
+                    .bind(returned_at.to_rfc3339())
+                    .bind(&operator_id)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| LoanRepositoryError::Database(error.to_string()))?;
+                    Ok(result.rows_affected() == 1)
+                })
+            })
+            .await
     }
 
     async fn list_active(&self) -> Result<Vec<Loan>, LoanRepositoryError> {

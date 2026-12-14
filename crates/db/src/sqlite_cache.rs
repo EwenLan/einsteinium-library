@@ -41,25 +41,31 @@ impl MetadataCache for SqliteMetadataCache {
     async fn put(&self, book: &BookMetadata, fetched_at: DateTime<Utc>) -> Result<(), CacheError> {
         let payload =
             serde_json::to_string(book).map_err(|error| CacheError::Write(error.to_string()))?;
-
-        sqlx::query(
-            r#"
-            INSERT INTO metadata_cache (isbn13, payload_json, source, fetched_at)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(isbn13) DO UPDATE SET
-                payload_json = excluded.payload_json,
-                source = excluded.source,
-                fetched_at = excluded.fetched_at
-            "#,
-        )
-        .bind(&book.isbn13)
-        .bind(payload)
-        .bind(&book.source)
-        .bind(fetched_at.to_rfc3339())
-        .execute(self.db.pool())
-        .await
-        .map_err(|error| CacheError::Write(error.to_string()))?;
-
-        Ok(())
+        let isbn = book.isbn13.clone();
+        let source = book.source.clone();
+        self.db
+            .write_transaction::<(), CacheError, _>(move |tx| {
+                Box::pin(async move {
+                    sqlx::query(
+                        r#"
+                        INSERT INTO metadata_cache (isbn13, payload_json, source, fetched_at)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(isbn13) DO UPDATE SET
+                            payload_json = excluded.payload_json,
+                            source = excluded.source,
+                            fetched_at = excluded.fetched_at
+                        "#,
+                    )
+                    .bind(isbn)
+                    .bind(payload)
+                    .bind(source)
+                    .bind(fetched_at.to_rfc3339())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| CacheError::Write(error.to_string()))?;
+                    Ok(())
+                })
+            })
+            .await
     }
 }

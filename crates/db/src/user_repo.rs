@@ -124,48 +124,50 @@ impl UserRepository for SqliteUserRepository {
     }
 
     async fn insert(&self, user: &User, password_hash: &str) -> Result<(), AuthRepositoryError> {
-        let mut tx = self.db.pool().begin().await.map_err(db_error)?;
-        let primary = user.primary_role_str();
-
-        let result = sqlx::query(
-            r#"
-            INSERT INTO users (
-                id, username, display_name, password_hash, role, status,
-                created_at, updated_at, last_login_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&user.id)
-        .bind(&user.username)
-        .bind(&user.display_name)
-        .bind(password_hash)
-        .bind(primary)
-        .bind(user.status.as_str())
-        .bind(&user.created_at)
-        .bind(&user.created_at)
-        .bind(&user.last_login_at)
-        .execute(&mut *tx)
-        .await;
-
-        match result {
-            Ok(_) => {}
-            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-                return Err(AuthRepositoryError::UsernameTaken);
-            }
-            Err(error) => return Err(AuthRepositoryError::Database(error.to_string())),
-        }
-
-        for tag in &user.tags {
-            sqlx::query("INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?, ?)")
-                .bind(&user.id)
-                .bind(tag.as_str())
-                .execute(&mut *tx)
-                .await
-                .map_err(db_error)?;
-        }
-
-        tx.commit().await.map_err(db_error)?;
-        Ok(())
+        let user = user.clone();
+        let password_hash = password_hash.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let primary = user.primary_role_str();
+                    let result = sqlx::query(
+                        r#"
+                        INSERT INTO users (
+                            id, username, display_name, password_hash, role, status,
+                            created_at, updated_at, last_login_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        "#,
+                    )
+                    .bind(&user.id)
+                    .bind(&user.username)
+                    .bind(&user.display_name)
+                    .bind(&password_hash)
+                    .bind(primary)
+                    .bind(user.status.as_str())
+                    .bind(&user.created_at)
+                    .bind(&user.created_at)
+                    .bind(&user.last_login_at)
+                    .execute(&mut *tx)
+                    .await;
+                    match result {
+                        Ok(_) => {}
+                        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+                            return Err(AuthRepositoryError::UsernameTaken);
+                        }
+                        Err(error) => return Err(AuthRepositoryError::Database(error.to_string())),
+                    }
+                    for tag in &user.tags {
+                        sqlx::query("INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?, ?)")
+                            .bind(&user.id)
+                            .bind(tag.as_str())
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    }
+                    Ok(())
+                })
+            })
+            .await
     }
 
     async fn update_tags(
@@ -179,33 +181,40 @@ impl UserRepository for SqliteUserRepository {
                 "至少需要一个权限标签".to_string(),
             ));
         };
-        let mut tx = self.db.pool().begin().await.map_err(db_error)?;
-
-        let result = sqlx::query("UPDATE users SET role = ?, updated_at = ? WHERE id = ?")
-            .bind(primary.as_str())
-            .bind(updated_at.to_rfc3339())
-            .bind(id)
-            .execute(&mut *tx)
+        let primary = *primary;
+        let tags = tags.to_vec();
+        let id = id.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result =
+                        sqlx::query("UPDATE users SET role = ?, updated_at = ? WHERE id = ?")
+                            .bind(primary.as_str())
+                            .bind(updated_at.to_rfc3339())
+                            .bind(&id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 0 {
+                        return Err(AuthRepositoryError::NotFound);
+                    }
+                    sqlx::query("DELETE FROM user_tags WHERE user_id = ?")
+                        .bind(&id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    for tag in &tags {
+                        sqlx::query("INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?, ?)")
+                            .bind(&id)
+                            .bind(tag.as_str())
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    }
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        ensure_updated(result.rows_affected())?;
-
-        sqlx::query("DELETE FROM user_tags WHERE user_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db_error)?;
-        for tag in tags {
-            sqlx::query("INSERT OR IGNORE INTO user_tags (user_id, tag) VALUES (?, ?)")
-                .bind(id)
-                .bind(tag.as_str())
-                .execute(&mut *tx)
-                .await
-                .map_err(db_error)?;
-        }
-
-        tx.commit().await.map_err(db_error)?;
-        Ok(())
     }
 
     async fn update_display_name(
@@ -214,14 +223,27 @@ impl UserRepository for SqliteUserRepository {
         display_name: &str,
         updated_at: DateTime<Utc>,
     ) -> Result<(), AuthRepositoryError> {
-        let result = sqlx::query("UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?")
-            .bind(display_name)
-            .bind(updated_at.to_rfc3339())
-            .bind(id)
-            .execute(self.db.pool())
+        let id = id.to_string();
+        let display_name = display_name.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        "UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind(display_name)
+                    .bind(updated_at.to_rfc3339())
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 0 {
+                        return Err(AuthRepositoryError::NotFound);
+                    }
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        ensure_updated(result.rows_affected())
     }
 
     async fn update_status(
@@ -230,14 +252,25 @@ impl UserRepository for SqliteUserRepository {
         status: UserStatus,
         updated_at: DateTime<Utc>,
     ) -> Result<(), AuthRepositoryError> {
-        let result = sqlx::query("UPDATE users SET status = ?, updated_at = ? WHERE id = ?")
-            .bind(status.as_str())
-            .bind(updated_at.to_rfc3339())
-            .bind(id)
-            .execute(self.db.pool())
+        let id = id.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result =
+                        sqlx::query("UPDATE users SET status = ?, updated_at = ? WHERE id = ?")
+                            .bind(status.as_str())
+                            .bind(updated_at.to_rfc3339())
+                            .bind(&id)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 0 {
+                        return Err(AuthRepositoryError::NotFound);
+                    }
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        ensure_updated(result.rows_affected())
     }
 
     async fn update_password(
@@ -246,14 +279,27 @@ impl UserRepository for SqliteUserRepository {
         password_hash: &str,
         updated_at: DateTime<Utc>,
     ) -> Result<(), AuthRepositoryError> {
-        let result = sqlx::query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
-            .bind(password_hash)
-            .bind(updated_at.to_rfc3339())
-            .bind(id)
-            .execute(self.db.pool())
+        let id = id.to_string();
+        let password_hash = password_hash.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind(password_hash)
+                    .bind(updated_at.to_rfc3339())
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 0 {
+                        return Err(AuthRepositoryError::NotFound);
+                    }
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        ensure_updated(result.rows_affected())
     }
 
     async fn soft_delete(
@@ -261,14 +307,25 @@ impl UserRepository for SqliteUserRepository {
         id: &str,
         updated_at: DateTime<Utc>,
     ) -> Result<(), AuthRepositoryError> {
-        let result =
-            sqlx::query("UPDATE users SET status = 'disabled', updated_at = ? WHERE id = ?")
-                .bind(updated_at.to_rfc3339())
-                .bind(id)
-                .execute(self.db.pool())
-                .await
-                .map_err(db_error)?;
-        ensure_updated(result.rows_affected())
+        let id = id.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        "UPDATE users SET status = 'disabled', updated_at = ? WHERE id = ?",
+                    )
+                    .bind(updated_at.to_rfc3339())
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 0 {
+                        return Err(AuthRepositoryError::NotFound);
+                    }
+                    Ok(())
+                })
+            })
+            .await
     }
 
     async fn touch_last_login(
@@ -276,14 +333,21 @@ impl UserRepository for SqliteUserRepository {
         id: &str,
         at: DateTime<Utc>,
     ) -> Result<(), AuthRepositoryError> {
-        sqlx::query("UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?")
-            .bind(at.to_rfc3339())
-            .bind(at.to_rfc3339())
-            .bind(id)
-            .execute(self.db.pool())
+        let id = id.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    sqlx::query("UPDATE users SET last_login_at = ?, updated_at = ? WHERE id = ?")
+                        .bind(at.to_rfc3339())
+                        .bind(at.to_rfc3339())
+                        .bind(&id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        Ok(())
     }
 }
 
@@ -305,14 +369,6 @@ fn row_to_stored_user(row: &SqliteRow, tags: Vec<Role>) -> Result<StoredUser, Au
         },
         password_hash: row.try_get("password_hash").map_err(db_error)?,
     })
-}
-
-fn ensure_updated(rows: u64) -> Result<(), AuthRepositoryError> {
-    if rows == 0 {
-        Err(AuthRepositoryError::NotFound)
-    } else {
-        Ok(())
-    }
 }
 
 fn db_error(error: sqlx::Error) -> AuthRepositoryError {

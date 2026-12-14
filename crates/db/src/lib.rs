@@ -3,6 +3,7 @@
 //! 其他 crate 只能通过本模块的异步 Repository trait 或 `Database` 句柄访问数据库，
 //! 不再各自创建 `SqlitePool`。Repository 实现也集中在这里，保证 SQL 不散落到 API/server。
 
+mod actor;
 mod book_repo;
 mod immediate_commands;
 mod loan_repo;
@@ -10,7 +11,6 @@ mod reservation_repo;
 mod session_repo;
 mod sqlite_cache;
 mod user_repo;
-mod write_gate;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -22,8 +22,13 @@ use chrono::Utc;
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
 
+use elib_app::{
+    AuthRepositoryError, CacheError, LoanRepositoryError, RepositoryError,
+    ReservationRepositoryError,
+};
 use thiserror::Error;
 
+pub use actor::WritePriority;
 pub use book_repo::SqliteBookRepository;
 pub use immediate_commands::SqliteImmediateCommands;
 pub use loan_repo::SqliteLoanRepository;
@@ -31,7 +36,6 @@ pub use reservation_repo::SqliteReservationRepository;
 pub use session_repo::SqliteSessionRepository;
 pub use sqlite_cache::SqliteMetadataCache;
 pub use user_repo::SqliteUserRepository;
-pub use write_gate::WritePriority;
 
 /// 闭包事务的 boxed future；由 `Database::write_transaction` 使用。
 pub type DbFuture<'a, T, E> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
@@ -80,7 +84,7 @@ pub enum DbError {
 #[derive(Clone)]
 pub struct Database {
     pool: SqlitePool,
-    write_gate: std::sync::Arc<write_gate::WriteGate>,
+    actor: actor::DbActor,
 }
 
 impl Database {
@@ -100,10 +104,8 @@ impl Database {
             .connect_with(connect_options)
             .await?;
         sqlx::migrate!("../../migrations").run(&pool).await?;
-        Ok(Self {
-            pool,
-            write_gate: std::sync::Arc::new(write_gate::WriteGate::new()),
-        })
+        let actor = actor::DbActor::spawn(pool.clone());
+        Ok(Self { pool, actor })
     }
 
     /// 仅供本模块的 Repository 实现使用；其他 crate 不能拿到连接池。
@@ -134,8 +136,9 @@ impl Database {
     /// 在唯一写事务里执行闭包；事务句柄不能逃逸出闭包。
     pub async fn write_transaction<T, E, F>(&self, operation: F) -> Result<T, E>
     where
-        F: for<'a> FnOnce(&'a mut sqlx::SqliteConnection) -> DbFuture<'a, T, E>,
-        E: From<DbError>,
+        F: for<'a> FnOnce(&'a mut sqlx::SqliteConnection) -> DbFuture<'a, T, E> + Send + 'static,
+        T: Send + 'static,
+        E: Send + 'static + From<DbError>,
     {
         self.write_transaction_with_priority(WritePriority::Durable, operation)
             .await
@@ -148,21 +151,41 @@ impl Database {
         operation: F,
     ) -> Result<T, E>
     where
-        F: for<'a> FnOnce(&'a mut sqlx::SqliteConnection) -> DbFuture<'a, T, E>,
-        E: From<DbError>,
+        F: for<'a> FnOnce(&'a mut sqlx::SqliteConnection) -> DbFuture<'a, T, E> + Send + 'static,
+        T: Send + 'static,
+        E: Send + 'static + From<DbError>,
     {
-        let _permit = self.write_gate.acquire(priority).await;
-        let mut transaction = self
-            .pool
-            .begin()
-            .await
-            .map_err(|error| E::from(DbError::Transaction(error.to_string())))?;
-        let value = operation(&mut transaction).await?;
-        transaction
-            .commit()
-            .await
-            .map_err(|error| E::from(DbError::Transaction(error.to_string())))?;
-        Ok(value)
+        self.actor.execute(priority, operation).await
+    }
+}
+
+impl From<DbError> for RepositoryError {
+    fn from(error: DbError) -> Self {
+        Self::Database(error.to_string())
+    }
+}
+
+impl From<DbError> for LoanRepositoryError {
+    fn from(error: DbError) -> Self {
+        Self::Database(error.to_string())
+    }
+}
+
+impl From<DbError> for ReservationRepositoryError {
+    fn from(error: DbError) -> Self {
+        Self::Database(error.to_string())
+    }
+}
+
+impl From<DbError> for AuthRepositoryError {
+    fn from(error: DbError) -> Self {
+        Self::Database(error.to_string())
+    }
+}
+
+impl From<DbError> for CacheError {
+    fn from(error: DbError) -> Self {
+        Self::Write(error.to_string())
     }
 }
 

@@ -111,41 +111,46 @@ impl BookRepository for SqliteBookRepository {
     }
 
     async fn insert(&self, book: &Book) -> Result<(), RepositoryError> {
-        let authors_json = serde_json::to_string(&book.authors)
-            .map_err(|error| RepositoryError::Database(error.to_string()))?;
-
-        let result = sqlx::query(
-            r#"
-            INSERT INTO books (
-                id, isbn13, title, subtitle, authors_json, publisher, published_year,
-                pages, price, summary, cover_url, source, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&book.id)
-        .bind(&book.isbn13)
-        .bind(&book.title)
-        .bind(&book.subtitle)
-        .bind(authors_json)
-        .bind(&book.publisher)
-        .bind(book.published_year)
-        .bind(book.pages)
-        .bind(&book.price)
-        .bind(&book.summary)
-        .bind(&book.cover_url)
-        .bind(&book.source)
-        .bind(&book.created_at)
-        .bind(&book.created_at)
-        .execute(self.db.pool())
-        .await;
-
-        match result {
-            Ok(_) => Ok(()),
-            Err(sqlx::Error::Database(database_error)) if database_error.is_unique_violation() => {
-                Err(RepositoryError::Conflict)
-            }
-            Err(error) => Err(RepositoryError::Database(error.to_string())),
-        }
+        let book = book.clone();
+        self.db
+            .write_transaction::<(), RepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let authors_json = serde_json::to_string(&book.authors)
+                        .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    let result = sqlx::query(
+                        r#"
+                        INSERT INTO books (
+                            id, isbn13, title, subtitle, authors_json, publisher, published_year,
+                            pages, price, summary, cover_url, source, created_at, updated_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        "#,
+                    )
+                    .bind(&book.id)
+                    .bind(&book.isbn13)
+                    .bind(&book.title)
+                    .bind(&book.subtitle)
+                    .bind(authors_json)
+                    .bind(&book.publisher)
+                    .bind(book.published_year)
+                    .bind(book.pages)
+                    .bind(&book.price)
+                    .bind(&book.summary)
+                    .bind(&book.cover_url)
+                    .bind(&book.source)
+                    .bind(&book.created_at)
+                    .bind(&book.created_at)
+                    .execute(&mut *tx)
+                    .await;
+                    match result {
+                        Ok(_) => Ok(()),
+                        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
+                            Err(RepositoryError::Conflict)
+                        }
+                        Err(error) => Err(RepositoryError::Database(error.to_string())),
+                    }
+                })
+            })
+            .await
     }
 
     async fn list_recent(&self, limit: u32) -> Result<Vec<Book>, RepositoryError> {
@@ -219,141 +224,161 @@ impl BookRepository for SqliteBookRepository {
     }
 
     async fn update_metadata(&self, book: &Book) -> Result<(), RepositoryError> {
-        let authors_json = serde_json::to_string(&book.authors)
-            .map_err(|error| RepositoryError::Database(error.to_string()))?;
-        let mut tx = self.db.pool().begin().await.map_err(db_error)?;
-
-        let result = sqlx::query(
-            r#"
-            UPDATE books
-            SET title = ?, subtitle = ?, authors_json = ?, publisher = ?,
-                published_year = ?, pages = ?, price = ?, summary = ?, updated_at = ?
-            WHERE id = ?
-            "#,
-        )
-        .bind(&book.title)
-        .bind(&book.subtitle)
-        .bind(authors_json)
-        .bind(&book.publisher)
-        .bind(book.published_year)
-        .bind(book.pages)
-        .bind(&book.price)
-        .bind(&book.summary)
-        .bind(&book.updated_at)
-        .bind(&book.id)
-        .execute(&mut *tx)
-        .await
-        .map_err(db_error)?;
-
-        if result.rows_affected() == 0 {
-            return Err(RepositoryError::NotFound);
-        }
-
-        sqlx::query("DELETE FROM book_tags WHERE book_id = ?")
-            .bind(&book.id)
-            .execute(&mut *tx)
+        let book = book.clone();
+        self.db
+            .write_transaction::<(), RepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let authors_json = serde_json::to_string(&book.authors)
+                        .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    let result = sqlx::query(
+                        r#"
+                        UPDATE books
+                        SET title = ?, subtitle = ?, authors_json = ?, publisher = ?,
+                            published_year = ?, pages = ?, price = ?, summary = ?, updated_at = ?
+                        WHERE id = ?
+                        "#,
+                    )
+                    .bind(&book.title)
+                    .bind(&book.subtitle)
+                    .bind(authors_json)
+                    .bind(&book.publisher)
+                    .bind(book.published_year)
+                    .bind(book.pages)
+                    .bind(&book.price)
+                    .bind(&book.summary)
+                    .bind(&book.updated_at)
+                    .bind(&book.id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 0 {
+                        return Err(RepositoryError::NotFound);
+                    }
+                    sqlx::query("DELETE FROM book_tags WHERE book_id = ?")
+                        .bind(&book.id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    for tag in &book.tags {
+                        sqlx::query("INSERT OR IGNORE INTO book_tags (book_id, tag) VALUES (?, ?)")
+                            .bind(&book.id)
+                            .bind(tag)
+                            .execute(&mut *tx)
+                            .await
+                            .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    }
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        for tag in &book.tags {
-            sqlx::query("INSERT OR IGNORE INTO book_tags (book_id, tag) VALUES (?, ?)")
-                .bind(&book.id)
-                .bind(tag)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_error)?;
-        }
-
-        tx.commit().await.map_err(db_error)?;
-        Ok(())
     }
 
     async fn add_copy(&self, id: &str, updated_at: &str) -> Result<Book, RepositoryError> {
-        let result = sqlx::query(
-            r#"
-            UPDATE books
-            SET status = 'active',
-                total_copies = CASE WHEN status = 'withdrawn' THEN 1 ELSE total_copies + 1 END,
-                available_copies = CASE WHEN status = 'withdrawn' THEN 1 ELSE available_copies + 1 END,
-                updated_at = ?
-            WHERE id = ?
-            "#,
-        )
-        .bind(updated_at)
-        .bind(id)
-        .execute(self.db.pool())
-        .await
-        .map_err(|error| RepositoryError::Database(error.to_string()))?;
-
-        if result.rows_affected() == 0 {
-            return Err(RepositoryError::NotFound);
-        }
-
-        let row = sqlx::query(
-            r#"
-            SELECT id, isbn13, title, subtitle, authors_json, publisher, published_year,
-                   pages, price, summary, cover_url, source, status,
-                   total_copies, borrowed_copies, available_copies, reserved_copies,
-                   created_at, updated_at,
-                   COALESCE((SELECT GROUP_CONCAT(tag, char(31)) FROM book_tags
-                             WHERE book_id = books.id), '') AS tags
-            FROM books
-            WHERE id = ?
-            "#,
-        )
-        .bind(id)
-        .fetch_optional(self.db.pool())
-        .await
-        .map_err(|error| RepositoryError::Database(error.to_string()))?;
-
-        row.as_ref()
-            .map(row_to_book)
-            .transpose()?
-            .ok_or(RepositoryError::NotFound)
+        let id = id.to_string();
+        let updated_at = updated_at.to_string();
+        self.db
+            .write_transaction::<Book, RepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        r#"
+                        UPDATE books
+                        SET status = 'active',
+                            total_copies = CASE WHEN status = 'withdrawn' THEN 1 ELSE total_copies + 1 END,
+                            available_copies = CASE WHEN status = 'withdrawn' THEN 1 ELSE available_copies + 1 END,
+                            updated_at = ?
+                        WHERE id = ?
+                        "#,
+                    )
+                    .bind(&updated_at)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 0 {
+                        return Err(RepositoryError::NotFound);
+                    }
+                    let row = sqlx::query(
+                        r#"
+                        SELECT id, isbn13, title, subtitle, authors_json, publisher, published_year,
+                               pages, price, summary, cover_url, source, status,
+                               total_copies, borrowed_copies, available_copies, reserved_copies,
+                               created_at, updated_at,
+                               COALESCE((SELECT GROUP_CONCAT(tag, char(31)) FROM book_tags
+                                         WHERE book_id = books.id), '') AS tags
+                        FROM books
+                        WHERE id = ?
+                        "#,
+                    )
+                    .bind(&id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    row.as_ref()
+                        .map(row_to_book)
+                        .transpose()?
+                        .ok_or(RepositoryError::NotFound)
+                })
+            })
+            .await
     }
 
     async fn remove_copy(&self, id: &str, updated_at: &str) -> Result<bool, RepositoryError> {
-        let result = sqlx::query(
-            r#"
-            UPDATE books
-            SET total_copies = total_copies - 1,
-                available_copies = available_copies - 1,
-                updated_at = ?
-            WHERE id = ?
-              AND status = 'active'
-              AND total_copies > 1
-              AND available_copies > 0
-            "#,
-        )
-        .bind(updated_at)
-        .bind(id)
-        .execute(self.db.pool())
-        .await
-        .map_err(|error| RepositoryError::Database(error.to_string()))?;
-
-        Ok(result.rows_affected() == 1)
+        let id = id.to_string();
+        let updated_at = updated_at.to_string();
+        self.db
+            .write_transaction::<bool, RepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        r#"
+                        UPDATE books
+                        SET total_copies = total_copies - 1,
+                            available_copies = available_copies - 1,
+                            updated_at = ?
+                        WHERE id = ?
+                          AND status = 'active'
+                          AND total_copies > 1
+                          AND available_copies > 0
+                        "#,
+                    )
+                    .bind(&updated_at)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    Ok(result.rows_affected() == 1)
+                })
+            })
+            .await
     }
 
     async fn withdraw(&self, id: &str, updated_at: &str) -> Result<bool, RepositoryError> {
-        let result = sqlx::query(
-            r#"
-            UPDATE books
-            SET status = 'withdrawn',
-                total_copies = 0,
-                available_copies = 0,
-                updated_at = ?
-            WHERE id = ?
-              AND status = 'active'
-              AND borrowed_copies = 0
-              AND reserved_copies = 0
-            "#,
-        )
-        .bind(updated_at)
-        .bind(id)
-        .execute(self.db.pool())
-        .await
-        .map_err(|error| RepositoryError::Database(error.to_string()))?;
-
-        Ok(result.rows_affected() == 1)
+        let id = id.to_string();
+        let updated_at = updated_at.to_string();
+        self.db
+            .write_transaction::<bool, RepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    let result = sqlx::query(
+                        r#"
+                        UPDATE books
+                        SET status = 'withdrawn',
+                            total_copies = 0,
+                            available_copies = 0,
+                            updated_at = ?
+                        WHERE id = ?
+                          AND status = 'active'
+                          AND borrowed_copies = 0
+                          AND reserved_copies = 0
+                        "#,
+                    )
+                    .bind(&updated_at)
+                    .bind(&id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    Ok(result.rows_affected() == 1)
+                })
+            })
+            .await
     }
 }
 

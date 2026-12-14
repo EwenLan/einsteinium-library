@@ -19,24 +19,32 @@ impl SqliteSessionRepository {
 #[async_trait]
 impl SessionRepository for SqliteSessionRepository {
     async fn create(&self, session: &SessionRecord) -> Result<(), AuthRepositoryError> {
-        sqlx::query(
-            r#"
-            INSERT INTO sessions (
-                id, user_id, token_hash, csrf_token, created_at, last_seen_at, expires_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
-            "#,
-        )
-        .bind(&session.id)
-        .bind(&session.user_id)
-        .bind(&session.token_hash)
-        .bind(&session.csrf_token)
-        .bind(session.created_at.to_rfc3339())
-        .bind(session.last_seen_at.to_rfc3339())
-        .bind(session.expires_at.to_rfc3339())
-        .execute(self.db.pool())
-        .await
-        .map_err(db_error)?;
-        Ok(())
+        let session = session.clone();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    sqlx::query(
+                        r#"
+                        INSERT INTO sessions (
+                            id, user_id, token_hash, csrf_token, created_at,
+                            last_seen_at, expires_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        "#,
+                    )
+                    .bind(&session.id)
+                    .bind(&session.user_id)
+                    .bind(&session.token_hash)
+                    .bind(&session.csrf_token)
+                    .bind(session.created_at.to_rfc3339())
+                    .bind(session.last_seen_at.to_rfc3339())
+                    .bind(session.expires_at.to_rfc3339())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    Ok(())
+                })
+            })
+            .await
     }
 
     async fn find_by_token_hash(
@@ -59,31 +67,52 @@ impl SessionRepository for SqliteSessionRepository {
     }
 
     async fn delete(&self, id: &str) -> Result<(), AuthRepositoryError> {
-        sqlx::query("DELETE FROM sessions WHERE id = ?")
-            .bind(id)
-            .execute(self.db.pool())
+        let id = id.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    sqlx::query("DELETE FROM sessions WHERE id = ?")
+                        .bind(&id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        Ok(())
     }
 
     async fn delete_by_user(&self, user_id: &str) -> Result<(), AuthRepositoryError> {
-        sqlx::query("DELETE FROM sessions WHERE user_id = ?")
-            .bind(user_id)
-            .execute(self.db.pool())
+        let user_id = user_id.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    sqlx::query("DELETE FROM sessions WHERE user_id = ?")
+                        .bind(&user_id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        Ok(())
     }
 
     async fn touch(&self, id: &str, at: DateTime<Utc>) -> Result<(), AuthRepositoryError> {
-        sqlx::query("UPDATE sessions SET last_seen_at = ? WHERE id = ?")
-            .bind(at.to_rfc3339())
-            .bind(id)
-            .execute(self.db.pool())
+        let id = id.to_string();
+        self.db
+            .write_transaction::<(), AuthRepositoryError, _>(move |tx| {
+                Box::pin(async move {
+                    sqlx::query("UPDATE sessions SET last_seen_at = ? WHERE id = ?")
+                        .bind(at.to_rfc3339())
+                        .bind(&id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| AuthRepositoryError::Database(error.to_string()))?;
+                    Ok(())
+                })
+            })
             .await
-            .map_err(db_error)?;
-        Ok(())
     }
 }
 
