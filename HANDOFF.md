@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-15 02:55（Asia/Shanghai）
+> 最后更新：2026-12-15 03:30（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -375,6 +375,13 @@
 - SSE 订阅支持 `Last-Event-ID`，每 Job 内存保留 256 条事件；无 replay 时发 snapshot；
 - `/api/v1/ready` 检查 DB；`/api/v1/metrics` 返回 queued/running/completed_cached；
 - 79 个 Rust 测试通过，clippy 通过。
+
+### 2.48 第四十八段：DbActor 与 Repository 事务化（2026-12-15）
+
+- `Database` 的写路径改为独立 `DbActor` actor：双优先级 mpsc + oneshot，事务在 actor 内执行；
+- 删除 `WriteGate`；
+- 所有写 Repository（book/user/session/loan/reservation/cache）迁移到 `write_transaction`；
+- 78 个 Rust 测试通过，clippy 通过；下一步 MCP progress。
 
 ## 3. 需求结论（已确认）
 

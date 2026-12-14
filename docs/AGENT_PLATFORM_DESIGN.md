@@ -1449,3 +1449,12 @@ reserve/release 重放 -> 首次结果
 - `/api/v1/ready` 检查数据库 `SELECT 1` 和 JobService 可用；
 - `/api/v1/metrics`（需 CanQuery）返回 JobStats：queued/running/completed_cached；
 - 进程重启后 Job/事件仍丢失（已接受的内存模式）。
+
+
+## 29. DbActor 与 Repository 事务化（2026-12-15）
+
+- `Database` 内部改为独立 `DbActor` 任务：mpsc 双优先级（Immediate/Durable）+ oneshot；
+- 写事务在 actor 内 begin/commit/rollback，类型通过 `Any` 返回，错误支持 `E: From<DbError>`；
+- `write_transaction` API 保持不变；Immediate 命令使用 Immediate 通道；
+- Book/User/Session/Loan/Reservation/MetadataCache 的所有写方法已改走 `write_transaction`；
+- 读仍走 `pool`；不再使用 `WriteGate`。
