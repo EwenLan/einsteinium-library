@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-15 03:30（Asia/Shanghai）
+> 最后更新：2026-12-15 03:50（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -382,6 +382,13 @@
 - 删除 `WriteGate`；
 - 所有写 Repository（book/user/session/loan/reservation/cache）迁移到 `write_transaction`；
 - 78 个 Rust 测试通过，clippy 通过；下一步 MCP progress。
+
+### 2.49 第四十九段：MCP progress notification（2026-12-15）
+
+- MCP tools/call 支持 `_meta.progressToken` / `progressToken`；
+- 采编 ISBN 与增藏按步骤发送 `notifications/progress`；
+- 保持工具边界，不新增 Job 工具；远程需重建 release；
+- 78 个 Rust 测试通过，clippy 通过。
 
 ## 3. 需求结论（已确认）
 

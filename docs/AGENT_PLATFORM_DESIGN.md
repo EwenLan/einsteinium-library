@@ -1458,3 +1458,11 @@ reserve/release 重放 -> 首次结果
 - `write_transaction` API 保持不变；Immediate 命令使用 Immediate 通道；
 - Book/User/Session/Loan/Reservation/MetadataCache 的所有写方法已改走 `write_transaction`；
 - 读仍走 `pool`；不再使用 `WriteGate`。
+
+
+## 30. MCP progress 与最终收尾（2026-12-15）
+
+- `elib-mcp` 支持 tools/call 的 `_meta.progressToken`；
+- `create_book_from_isbn` / `add_book_copies` 按步骤发送 `notifications/progress`；
+- MCP 工具仍全部是同步 HTTP，未新增 Job 工具；
+- 远程服务器需拉取最新代码并重建 release；systemd 服务已就绪。
