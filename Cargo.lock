@@ -860,6 +860,7 @@ dependencies = [
  "reqwest",
  "rpassword",
  "serde",
+ "socket2",
  "time",
  "tokio",
  "toml",

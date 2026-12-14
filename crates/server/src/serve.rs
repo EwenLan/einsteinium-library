@@ -1,4 +1,6 @@
-use std::net::SocketAddr;
+use std::net::{SocketAddr, TcpListener};
+
+use socket2::{Domain, Protocol, Socket, Type};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -265,6 +267,25 @@ async fn load_tls_config(
     Ok(Some(tls_config))
 }
 
+fn bind_listener(addr: SocketAddr) -> std::io::Result<TcpListener> {
+    let domain = if addr.is_ipv6() {
+        Domain::IPV6
+    } else {
+        Domain::IPV4
+    };
+    let socket = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+    // Linux 默认 bindv6only=0；显式 V6ONLY 才能与 0.0.0.0 同时监听同端口。
+    if addr.is_ipv6() {
+        socket.set_only_v6(true)?;
+    }
+    #[cfg(unix)]
+    socket.set_reuse_address(true)?;
+    socket.bind(&addr.into())?;
+    socket.listen(128)?;
+    socket.set_nonblocking(true)?;
+    Ok(socket.into())
+}
+
 fn bind_listeners(
     config: &Config,
     web_port: u16,
@@ -273,13 +294,8 @@ fn bind_listeners(
     let mut listeners = Vec::new();
     for (index, ip) in bind_ips.iter().enumerate() {
         let addr = SocketAddr::new(*ip, web_port);
-        match std::net::TcpListener::bind(addr) {
-            Ok(listener) => {
-                listener
-                    .set_nonblocking(true)
-                    .with_context(|| format!("设置 {addr} 非阻塞失败"))?;
-                listeners.push((addr, listener));
-            }
+        match bind_listener(addr) {
+            Ok(listener) => listeners.push((addr, listener)),
             Err(error) if index == 0 => {
                 return Err(error).with_context(|| format!("监听 {addr} 失败"));
             }
