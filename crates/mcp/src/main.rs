@@ -11,11 +11,12 @@ use reqwest::{Client, Method, Url, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
 
 #[path = "tools.rs"]
 mod tools;
 
-use tools::{call_tool, tool_definitions};
+use tools::{ProgressSink, call_tool, tool_definitions};
 
 const SERVER_NAME: &str = "elib-catalog";
 const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -182,6 +183,7 @@ async fn run_stdio(server: McpServer) -> anyhow::Result<()> {
     let stdin = tokio::io::stdin();
     let mut lines = BufReader::new(stdin).lines();
     let mut stdout = tokio::io::stdout();
+    let (progress_tx, mut progress_rx) = mpsc::channel::<Value>(32);
 
     while let Some(line) = lines.next_line().await? {
         let line = line.trim();
@@ -210,7 +212,26 @@ async fn run_stdio(server: McpServer) -> anyhow::Result<()> {
             break;
         }
 
-        let response = match handle_request(&server, method, request.get("params")).await {
+        let params = request.get("params");
+        let progress = progress_token(params).map(|token| ProgressSink {
+            token,
+            sender: progress_tx.clone(),
+        });
+        let mut future = Box::pin(handle_request(&server, method, params, progress));
+        let response = loop {
+            tokio::select! {
+                result = &mut future => {
+                    while let Ok(notification) = progress_rx.try_recv() {
+                        write_message(&mut stdout, &notification).await?;
+                    }
+                    break result;
+                }
+                Some(notification) = progress_rx.recv() => {
+                    write_message(&mut stdout, &notification).await?;
+                }
+            }
+        };
+        let response = match response {
             Ok(result) => rpc_success(id, result),
             Err(error) => rpc_error(id, JSONRPC_INTERNAL_ERROR, &error.to_string()),
         };
@@ -218,6 +239,15 @@ async fn run_stdio(server: McpServer) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+fn progress_token(params: Option<&Value>) -> Option<Value> {
+    let params = params?;
+    params
+        .get("_meta")
+        .and_then(|meta| meta.get("progressToken"))
+        .cloned()
+        .or_else(|| params.get("progressToken").cloned())
 }
 
 async fn write_message(stdout: &mut tokio::io::Stdout, value: &Value) -> anyhow::Result<()> {
@@ -241,6 +271,7 @@ async fn handle_request(
     server: &McpServer,
     method: &str,
     params: Option<&Value>,
+    progress: Option<ProgressSink>,
 ) -> anyhow::Result<Value> {
     match method {
         "initialize" => Ok(json!({
@@ -254,7 +285,7 @@ async fn handle_request(
             let params = params.cloned().unwrap_or(Value::Null);
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let result = call_tool(server, name, &args).await;
+            let result = call_tool(server, name, &args, progress).await;
             Ok(match result {
                 Ok(value) => tool_result(value, false),
                 Err(error) => tool_result(json!({"error": error.to_string()}), true),

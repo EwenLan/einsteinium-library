@@ -1,6 +1,8 @@
 use anyhow::bail;
 use serde_json::{Map, Value, json};
 
+use tokio::sync::mpsc;
+
 use crate::McpServer;
 
 const DEFAULT_TOOL_LIMIT: u64 = 20;
@@ -111,16 +113,39 @@ fn list_tags_tool() -> Value {
     })
 }
 
+#[derive(Clone)]
+pub(crate) struct ProgressSink {
+    pub(crate) token: Value,
+    pub(crate) sender: mpsc::Sender<Value>,
+}
+
+impl ProgressSink {
+    fn report(&self, progress: u64, total: u64, message: &str) {
+        let notification = json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/progress",
+            "params": {
+                "progressToken": self.token,
+                "progress": progress,
+                "total": total,
+                "message": message,
+            }
+        });
+        let _ = self.sender.try_send(notification);
+    }
+}
+
 pub(crate) async fn call_tool(
     server: &McpServer,
     name: &str,
     args: &Value,
+    progress: Option<ProgressSink>,
 ) -> anyhow::Result<Value> {
     match name {
         "search_books" => search_books(server, args).await,
         "get_book" => get_book(server, args).await,
-        "create_book_from_isbn" => create_book(server, args).await,
-        "add_book_copies" => add_copies(server, args).await,
+        "create_book_from_isbn" => create_book(server, args, progress).await,
+        "add_book_copies" => add_copies(server, args, progress).await,
         "update_book" => update_book(server, args).await,
         "list_tags" => server.get(TAGS_PATH, &[]).await,
         other => bail!("未知工具: {other}"),
@@ -180,7 +205,11 @@ async fn get_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
         .ok_or_else(|| anyhow::anyhow!("书目不存在"))
 }
 
-async fn create_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
+async fn create_book(
+    server: &McpServer,
+    args: &Value,
+    progress: Option<ProgressSink>,
+) -> anyhow::Result<Value> {
     let isbn = args
         .get("isbn")
         .and_then(Value::as_str)
@@ -190,6 +219,9 @@ async fn create_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> 
         .and_then(Value::as_u64)
         .unwrap_or(DEFAULT_COPIES)
         .clamp(1, MAX_COPIES);
+    if let Some(sink) = &progress {
+        sink.report(0, copies, "正在查询/采编 ISBN");
+    }
     let response = server
         .post(
             "/api/v1/books/from-isbn",
@@ -216,7 +248,13 @@ async fn create_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> 
                 .post(&format!("{BOOKS_PATH}/{id}/copies"), json!({}))
                 .await?;
             copies_added += 1;
+            if let Some(sink) = &progress {
+                sink.report(copies_added + 1, copies, "正在增加馆藏");
+            }
         }
+    }
+    if let Some(sink) = &progress {
+        sink.report(copies, copies, "采编完成");
     }
     Ok(json!({
         "created": created,
@@ -225,7 +263,11 @@ async fn create_book(server: &McpServer, args: &Value) -> anyhow::Result<Value> 
     }))
 }
 
-async fn add_copies(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
+async fn add_copies(
+    server: &McpServer,
+    args: &Value,
+    progress: Option<ProgressSink>,
+) -> anyhow::Result<Value> {
     let id = args
         .get("id")
         .and_then(Value::as_str)
@@ -236,10 +278,13 @@ async fn add_copies(server: &McpServer, args: &Value) -> anyhow::Result<Value> {
         .unwrap_or(DEFAULT_COPIES)
         .clamp(1, MAX_COPIES);
     let mut book = Value::Null;
-    for _ in 0..count {
+    for index in 0..count {
         book = server
             .post(&format!("{BOOKS_PATH}/{id}/copies"), json!({}))
             .await?;
+        if let Some(sink) = &progress {
+            sink.report(index + 1, count, "正在增加馆藏");
+        }
     }
     Ok(json!({"copies_added": count, "book": book}))
 }
