@@ -228,7 +228,7 @@ fn mobileconfig_download_route(config: &Config) -> axum::routing::MethodRouter {
 }
 
 const DB_BUSY_TIMEOUT_SECONDS: u64 = 5;
-const DB_MAX_CONNECTIONS: u32 = 5;
+const DB_MAX_CONNECTIONS: u32 = 16;
 
 async fn open_db(config: &Config) -> anyhow::Result<Database> {
     let path = PathBuf::from(&config.data.dir).join("elib.db");
