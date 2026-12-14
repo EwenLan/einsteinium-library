@@ -426,6 +426,7 @@ impl AgentPlatform {
     }
 
     pub(crate) async fn register_artifact(&self, id: &str, artifact: Artifact) {
+        tracing::info!(job_id = %id, bytes = artifact.bytes.len(), "导出产物已登记");
         self.inner
             .artifacts
             .lock()
