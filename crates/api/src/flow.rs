@@ -657,6 +657,19 @@ mod tests {
     }
 
     #[test]
+    fn reject_response_sets_retry_after() {
+        let mut response = Response::new(axum::body::Body::empty());
+        insert_retry_after(&mut response, 2);
+        assert_eq!(
+            response
+                .headers()
+                .get(header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()),
+            Some("2")
+        );
+    }
+
+    #[test]
     fn query_detection() {
         assert!(has_non_empty_query(Some("q=abc"), "q"));
         assert!(!has_non_empty_query(Some("q="), "q"));
