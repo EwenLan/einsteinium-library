@@ -50,12 +50,14 @@ reservation_list_max_inflight = 32
 login_max_inflight = 4
 command_max_inflight = 4
 export_max_inflight = 8
+metadata_max_inflight = 4
 per_ip_max_inflight = 64
 per_user_max_inflight = 64
 read_timeout_ms = 1000
 search_timeout_ms = 1500
 write_timeout_ms = 1000
 login_timeout_ms = 3000
+metadata_timeout_ms = 5000
 retry_after_seconds = 1
 
 [runtime]

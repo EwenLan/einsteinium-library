@@ -40,12 +40,14 @@ pub struct FlowConfig {
     pub login_max_inflight: usize,
     pub command_max_inflight: usize,
     pub export_max_inflight: usize,
+    pub metadata_max_inflight: usize,
     pub per_ip_max_inflight: usize,
     pub per_user_max_inflight: usize,
     pub read_timeout_ms: u64,
     pub search_timeout_ms: u64,
     pub write_timeout_ms: u64,
     pub login_timeout_ms: u64,
+    pub metadata_timeout_ms: u64,
     pub retry_after_seconds: u64,
 }
 
@@ -65,12 +67,14 @@ impl Default for FlowConfig {
             login_max_inflight: 4,
             command_max_inflight: 4,
             export_max_inflight: 8,
+            metadata_max_inflight: 4,
             per_ip_max_inflight: 64,
             per_user_max_inflight: 64,
             read_timeout_ms: 1000,
             search_timeout_ms: 1500,
             write_timeout_ms: 1000,
             login_timeout_ms: 3000,
+            metadata_timeout_ms: 5000,
             retry_after_seconds: 1,
         }
     }
@@ -94,6 +98,7 @@ impl FlowConfig {
             self.login_max_inflight,
             self.command_max_inflight,
             self.export_max_inflight,
+            self.metadata_max_inflight,
             self.per_ip_max_inflight,
             self.per_user_max_inflight,
         ];
@@ -131,6 +136,7 @@ enum FlowClass {
     ReservationList,
     Command,
     Export,
+    Metadata,
     Sse,
     Other,
 }
@@ -163,6 +169,7 @@ impl FlowClass {
                 | Self::ReservationList
                 | Self::Command
                 | Self::Export
+                | Self::Metadata
         )
     }
 
@@ -171,6 +178,7 @@ impl FlowClass {
             Self::Search => config.search_timeout_ms,
             Self::Command | Self::Export => config.write_timeout_ms,
             Self::Login => config.login_timeout_ms,
+            Self::Metadata => config.metadata_timeout_ms,
             _ => config.read_timeout_ms,
         }
     }
@@ -231,6 +239,7 @@ pub struct FlowLimits {
     pub login_max_inflight: usize,
     pub command_max_inflight: usize,
     pub export_max_inflight: usize,
+    pub metadata_max_inflight: usize,
     pub per_ip_max_inflight: usize,
     pub per_user_max_inflight: usize,
 }
@@ -290,6 +299,7 @@ pub struct FlowControl {
     login: Arc<Semaphore>,
     command: Arc<Semaphore>,
     export: Arc<Semaphore>,
+    metadata: Arc<Semaphore>,
     per_ip: KeyedLimiter,
     per_user: KeyedLimiter,
     rejected: Rejected,
@@ -317,6 +327,7 @@ impl FlowControl {
             login: Arc::new(Semaphore::new(config.login_max_inflight)),
             command: Arc::new(Semaphore::new(config.command_max_inflight)),
             export: Arc::new(Semaphore::new(config.export_max_inflight)),
+            metadata: Arc::new(Semaphore::new(config.metadata_max_inflight)),
             per_ip: KeyedLimiter::new(config.per_ip_max_inflight),
             per_user: KeyedLimiter::new(config.per_user_max_inflight),
             config: Arc::new(config),
@@ -353,6 +364,7 @@ impl FlowControl {
             login_max_inflight: self.config.login_max_inflight,
             command_max_inflight: self.config.command_max_inflight,
             export_max_inflight: self.config.export_max_inflight,
+            metadata_max_inflight: self.config.metadata_max_inflight,
             per_ip_max_inflight: self.config.per_ip_max_inflight,
             per_user_max_inflight: self.config.per_user_max_inflight,
         }
@@ -370,6 +382,7 @@ impl FlowControl {
             FlowClass::Login => Some(&self.login),
             FlowClass::Command => Some(&self.command),
             FlowClass::Export => Some(&self.export),
+            FlowClass::Metadata => Some(&self.metadata),
             FlowClass::Read | FlowClass::Health | FlowClass::Sse | FlowClass::Other => None,
         }
     }
@@ -431,6 +444,12 @@ fn classify(request: &Request) -> FlowClass {
     if path == "/api/v1/books/export.xlsx" {
         return FlowClass::Export;
     }
+    if path == "/api/v1/books/from-isbn" && *method == Method::POST {
+        return FlowClass::Metadata;
+    }
+    if path.starts_with("/api/v1/metadata/") || path.starts_with("/api/v1/covers/") {
+        return FlowClass::Metadata;
+    }
     if *method != Method::GET && *method != Method::HEAD {
         if path.starts_with("/api/v1/") {
             return FlowClass::Command;
@@ -450,9 +469,6 @@ fn classify(request: &Request) -> FlowClass {
         "/api/v1/users" => FlowClass::Users,
         "/api/v1/loans" => FlowClass::LoanList,
         "/api/v1/reservations" => FlowClass::ReservationList,
-        _ if path.starts_with("/api/v1/metadata/") || path.starts_with("/api/v1/covers/") => {
-            FlowClass::Search
-        }
         _ if path.starts_with("/api/v1/") => FlowClass::Read,
         _ => FlowClass::Other,
     }
