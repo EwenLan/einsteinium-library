@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_stream::stream;
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{ConnectInfo, Path, State},
     http::{HeaderValue, StatusCode, header},
     response::{
         IntoResponse, Response,
@@ -65,17 +65,22 @@ pub async fn events(
     State(state): State<Arc<ApiState>>,
     auth: CanQuery,
     headers: axum::http::HeaderMap,
+    connect: ConnectInfo<std::net::SocketAddr>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     let _job = load_owned_job(&state, &auth.0, &id).await?;
-    let permit = state.sse_limiter.try_acquire().ok_or_else(|| {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "SSE_BUSY",
-            "实时连接已满",
-            "当前 SSE 连接数已达上限，请稍后重试",
-        )
-    })?;
+    let ip = crate::flow::client_ip(&headers, Some(&connect));
+    let permit = state
+        .sse_limiter
+        .try_acquire(&auth.0.user.id, &ip)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SSE_BUSY",
+                "实时连接已满",
+                "当前 SSE 连接数已达上限，请稍后重试",
+            )
+        })?;
     let last_event_id = headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())

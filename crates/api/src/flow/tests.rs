@@ -1,4 +1,14 @@
-use super::*;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::http::header;
+use axum::response::Response;
+use tokio::sync::Semaphore;
+
+use super::adaptive::AdaptiveState;
+use super::class::{FlowClass, has_non_empty_query};
+use super::config::FlowConfig;
+use super::control::{FlowControl, KeyedLimiter, insert_retry_after};
 
 #[test]
 fn defaults_are_sane() {
@@ -52,11 +62,11 @@ async fn user_budget_is_per_user() {
         per_user_max_inflight: 1,
         ..FlowConfig::default()
     });
-    let first = flow.try_user("user-a").expect("first");
-    assert!(flow.try_user("user-a").is_err());
-    assert!(flow.try_user("user-b").is_ok());
+    let first = flow.try_user("user-a", false).expect("first");
+    assert!(flow.try_user("user-a", false).is_err());
+    assert!(flow.try_user("user-b", false).is_ok());
     drop(first);
-    assert!(flow.try_user("user-a").is_ok());
+    assert!(flow.try_user("user-a", false).is_ok());
 }
 
 #[test]
@@ -77,4 +87,25 @@ fn query_detection() {
     assert!(has_non_empty_query(Some("q=abc"), "q"));
     assert!(!has_non_empty_query(Some("q="), "q"));
     assert!(!has_non_empty_query(Some("tag=x"), "q"));
+}
+
+#[test]
+fn adaptive_reduces_and_recovers_read_budget() {
+    let config = FlowConfig {
+        read_max_inflight: 4,
+        adaptive_min_read_inflight: 2,
+        adaptive_high_latency_ms: 10,
+        adaptive_low_latency_ms: 5,
+        ..FlowConfig::default()
+    };
+    let state = AdaptiveState::new(&config);
+    let semaphore = Arc::new(Semaphore::new(4));
+    state.record(Duration::from_millis(20));
+    state.adjust(&semaphore);
+    assert_eq!(state.current(), 3);
+    assert_eq!(semaphore.available_permits(), 3);
+    state.record(Duration::from_millis(1));
+    state.adjust(&semaphore);
+    assert_eq!(state.current(), 4);
+    assert_eq!(semaphore.available_permits(), 4);
 }

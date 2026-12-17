@@ -122,7 +122,12 @@ fn build_providers(
             "open_library" => Arc::new(OpenLibraryProvider::new(proxied.clone())),
             other => anyhow::bail!("未知的书目源: {other}"),
         };
-        providers.push(provider);
+        let guarded: Arc<dyn MetadataProvider> =
+            Arc::new(crate::provider_guard::ProtectedProvider::new(
+                provider,
+                Duration::from_secs(config.metadata.timeout_seconds.max(1)),
+            ));
+        providers.push(guarded);
     }
     if providers.is_empty() {
         anyhow::bail!("[metadata].providers 为空");
@@ -241,7 +246,11 @@ fn build_state(
         covers: services.covers,
         jobs,
         immediate_gate: Arc::new(ImmediateGate::new(config.runtime.immediate_max_inflight)),
-        sse_limiter: elib_api::SseLimiter::new(config.runtime.sse_max_connections),
+        sse_limiter: elib_api::SseLimiter::new(
+            config.runtime.sse_max_connections,
+            config.flow.sse_per_user,
+            config.flow.sse_per_ip,
+        ),
         flow: Arc::new(elib_api::FlowControl::new(config.flow.clone())),
         readiness: services.readiness,
         mcp_token: std::env::var("ELIB_MCP_TOKEN").ok().or_else(|| {

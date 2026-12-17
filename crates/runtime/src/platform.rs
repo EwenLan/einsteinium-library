@@ -14,6 +14,7 @@ use crate::{RuntimeConfig, worker};
 
 const EVENT_CHANNEL_CAPACITY: usize = 1024;
 const EVENT_HISTORY_PER_JOB: usize = 256;
+const EXPORT_KIND: &str = "export_catalog";
 
 #[derive(Debug, Error)]
 pub enum PlatformError {
@@ -133,6 +134,29 @@ impl AgentPlatform {
             let state = self.inner.state.lock().await;
             if state.queued_total >= self.inner.config.job_queue_capacity {
                 return Err(JobClientError::QueueFull);
+            }
+            if submission.kind == EXPORT_KIND {
+                let pending = state
+                    .jobs
+                    .values()
+                    .filter(|record| {
+                        record.view.kind == EXPORT_KIND && !record.view.state.is_terminal()
+                    })
+                    .count();
+                let pending_user = state
+                    .jobs
+                    .values()
+                    .filter(|record| {
+                        record.view.kind == EXPORT_KIND
+                            && record.view.owner == submission.owner
+                            && !record.view.state.is_terminal()
+                    })
+                    .count();
+                if pending >= self.inner.config.export_max_pending
+                    || pending_user >= self.inner.config.export_per_user_pending
+                {
+                    return Err(JobClientError::QueueFull);
+                }
             }
         }
 

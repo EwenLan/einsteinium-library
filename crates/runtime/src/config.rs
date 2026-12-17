@@ -9,6 +9,8 @@ const DEFAULT_MAINTENANCE_WORKERS: usize = 1;
 const DEFAULT_JOB_QUEUE_CAPACITY: usize = 512;
 const DEFAULT_COMPLETED_JOB_LIMIT: usize = 128;
 const DEFAULT_SSE_MAX_CONNECTIONS: usize = 64;
+const DEFAULT_EXPORT_MAX_PENDING: usize = 32;
+const DEFAULT_EXPORT_PER_USER_PENDING: usize = 2;
 const DEFAULT_SHUTDOWN_GRACE_SECONDS: usize = 30;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -31,6 +33,10 @@ pub struct RuntimeConfig {
     pub completed_job_limit: usize,
     #[serde(default = "default_sse_max_connections")]
     pub sse_max_connections: usize,
+    #[serde(default = "default_export_max_pending")]
+    pub export_max_pending: usize,
+    #[serde(default = "default_export_per_user_pending")]
+    pub export_per_user_pending: usize,
     #[serde(default = "default_shutdown_grace_seconds")]
     pub shutdown_grace_seconds: usize,
 }
@@ -47,6 +53,8 @@ impl Default for RuntimeConfig {
             job_queue_capacity: DEFAULT_JOB_QUEUE_CAPACITY,
             completed_job_limit: DEFAULT_COMPLETED_JOB_LIMIT,
             sse_max_connections: DEFAULT_SSE_MAX_CONNECTIONS,
+            export_max_pending: DEFAULT_EXPORT_MAX_PENDING,
+            export_per_user_pending: DEFAULT_EXPORT_PER_USER_PENDING,
             shutdown_grace_seconds: DEFAULT_SHUTDOWN_GRACE_SECONDS,
         }
     }
@@ -72,6 +80,8 @@ impl RuntimeConfig {
         if self.job_queue_capacity == 0
             || self.completed_job_limit == 0
             || self.sse_max_connections == 0
+            || self.export_max_pending == 0
+            || self.export_per_user_pending == 0
         {
             return Err("runtime 队列/完成记录/SSE 连接上限必须大于 0");
         }
@@ -108,4 +118,11 @@ fn default_sse_max_connections() -> usize {
 }
 fn default_shutdown_grace_seconds() -> usize {
     DEFAULT_SHUTDOWN_GRACE_SECONDS
+}
+
+fn default_export_max_pending() -> usize {
+    DEFAULT_EXPORT_MAX_PENDING
+}
+fn default_export_per_user_pending() -> usize {
+    DEFAULT_EXPORT_PER_USER_PENDING
 }

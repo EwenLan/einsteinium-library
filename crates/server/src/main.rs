@@ -6,6 +6,7 @@ mod embed;
 mod firewall;
 mod lock;
 mod net;
+mod provider_guard;
 mod serve;
 mod setup;
 
