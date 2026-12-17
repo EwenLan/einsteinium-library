@@ -9,25 +9,30 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
 
 type Config struct {
-	BaseURL        string
-	Username       string
-	Password       string
-	Mode           string
-	Concurrency    int
-	Duration       time.Duration
-	Warmup         time.Duration
-	OutDir         string
-	Insecure       bool
-	Seed           bool
-	SeedCount      int
-	SeedCopies     int
-	JournalUnit    string
-	RequestTimeout time.Duration
+	BaseURL         string
+	Username        string
+	Password        string
+	Mode            string
+	Concurrency     int
+	Duration        time.Duration
+	Warmup          time.Duration
+	OutDir          string
+	Insecure        bool
+	Seed            bool
+	SeedCount       int
+	SeedCopies      int
+	JournalUnit     string
+	RequestTimeout  time.Duration
+	Ramp            bool
+	ConcurrencyList string
+	StageDuration   time.Duration
 }
 
 func main() {
@@ -47,6 +52,10 @@ func main() {
 	flag.StringVar(&cfg.JournalUnit, "journal-unit", "elib.service",
 		"systemd user unit for log collection; empty disables")
 	flag.DurationVar(&cfg.RequestTimeout, "timeout", 30*time.Second, "per-request timeout")
+	flag.BoolVar(&cfg.Ramp, "ramp", false, "run increasing concurrency stages until an error")
+	flag.StringVar(&cfg.ConcurrencyList, "concurrency-list", "16,32,64,128,256,512",
+		"comma-separated concurrency levels for -ramp")
+	flag.DurationVar(&cfg.StageDuration, "stage-duration", 10*time.Second, "duration per ramp stage")
 	flag.Parse()
 
 	if err := run(cfg); err != nil {
@@ -56,7 +65,6 @@ func main() {
 }
 
 func run(cfg Config) error {
-	start := time.Now()
 	if err := os.MkdirAll(cfg.OutDir, 0o755); err != nil {
 		return err
 	}
@@ -79,17 +87,28 @@ func run(cfg Config) error {
 	if cfg.Mode == "write" && len(books) == 0 {
 		return fmt.Errorf("write mode requires seeded books; run with -seed first")
 	}
+	if cfg.Ramp {
+		return runRamp(cfg, client, books)
+	}
 	fmt.Printf("loadtest: base=%s mode=%s concurrency=%d duration=%s books=%d\n",
 		cfg.BaseURL, cfg.Mode, cfg.Concurrency, cfg.Duration, len(books))
+	_, err = runStage(cfg, client, books)
+	return err
+}
 
+func runStage(cfg Config, client *Client, books []Book) (*Report, error) {
+	if err := os.MkdirAll(cfg.OutDir, 0o755); err != nil {
+		return nil, err
+	}
 	metrics := NewMetrics(cfg.Concurrency)
+	stageStarted := time.Now()
 	warmCtx, warmCancel := context.WithTimeout(context.Background(), cfg.Warmup)
 	if cfg.Warmup > 0 {
 		runWorkers(warmCtx, cfg, client, books, metrics)
 	}
 	warmCancel()
 	metrics.Reset()
-	fmt.Printf("warmup done; measuring for %s\n", cfg.Duration)
+	fmt.Printf("warmup done; measuring for %s at concurrency=%d\n", cfg.Duration, cfg.Concurrency)
 
 	measureStarted := time.Now()
 	measureCtx, cancel := context.WithTimeout(context.Background(), cfg.Duration)
@@ -97,13 +116,92 @@ func run(cfg Config) error {
 	runWorkers(measureCtx, cfg, client, books, metrics)
 	report := metrics.Snapshot(cfg, books, time.Since(measureStarted))
 	if err := writeReport(cfg, report); err != nil {
-		return err
+		return nil, err
 	}
 	if cfg.JournalUnit != "" {
-		collectJournal(cfg, start)
+		collectJournal(cfg, stageStarted)
 	}
 	fmt.Print(report.Text())
+	return report, nil
+}
+
+type rampStage struct {
+	Concurrency int     `json:"concurrency"`
+	Errors      int     `json:"errors"`
+	RPS         float64 `json:"rps"`
+	P95Ms       float64 `json:"p95_ms"`
+	ReportDir   string  `json:"report_dir"`
+	Report      *Report `json:"-"`
+}
+
+type rampResult struct {
+	Mode       string      `json:"mode"`
+	StoppedAt  int         `json:"stopped_at"`
+	StopReason string      `json:"stop_reason"`
+	Stages     []rampStage `json:"stages"`
+}
+
+func runRamp(cfg Config, client *Client, books []Book) error {
+	levels, err := parseLevels(cfg.ConcurrencyList)
+	if err != nil {
+		return err
+	}
+	result := rampResult{Mode: cfg.Mode}
+	for _, level := range levels {
+		stageCfg := cfg
+		stageCfg.Concurrency = level
+		stageCfg.Duration = cfg.StageDuration
+		stageCfg.OutDir = filepath.Join(cfg.OutDir, fmt.Sprintf("stage-%d", level))
+		fmt.Printf("\n=== ramp stage concurrency=%d duration=%s ===\n", level, cfg.StageDuration)
+		report, err := runStage(stageCfg, client, books)
+		if err != nil {
+			return err
+		}
+		stage := rampStage{
+			Concurrency: level,
+			Errors:      report.Totals.Errors,
+			RPS:         report.Totals.RPS,
+			P95Ms:       report.Totals.P95Ms,
+			ReportDir:   stageCfg.OutDir,
+			Report:      report,
+		}
+		result.Stages = append(result.Stages, stage)
+		if report.Totals.Errors > 0 {
+			result.StoppedAt = level
+			result.StopReason = "errors"
+			break
+		}
+	}
+	if result.StopReason == "" {
+		result.StopReason = "max-concurrency-reached"
+	}
+	raw, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(cfg.OutDir, "ramp.json"), raw, 0o644); err != nil {
+		return err
+	}
 	return nil
+}
+
+func parseLevels(value string) ([]int, error) {
+	var levels []int
+	for _, raw := range strings.Split(value, ",") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		level, err := strconv.Atoi(raw)
+		if err != nil || level <= 0 {
+			return nil, fmt.Errorf("invalid concurrency level: %s", raw)
+		}
+		levels = append(levels, level)
+	}
+	if len(levels) == 0 {
+		return nil, fmt.Errorf("concurrency-list is empty")
+	}
+	return levels, nil
 }
 
 func runWorkers(ctx context.Context, cfg Config, client *Client, books []Book, metrics *Metrics) {
