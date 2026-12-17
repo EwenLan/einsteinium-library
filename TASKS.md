@@ -302,6 +302,7 @@
 | M11-19 | 百万册递增并发压测 | 1,000,000 册；逐级提高并发；记录错误、延迟、池等待；给出过载保护方案 | M11-18 | M | DONE（16→8192 并发；8192 出现 16,004 次 5s 超时） |
 | M11-20 | 流控方案设计 | 分层准入、路由预算、错误语义、配置、指标、分阶段实施 | M11-19 | M | DONE（`docs/FLOW_CONTROL_DESIGN.md`；实施待确认） |
 | M11-21 | 流控 Phase 1 实施 | read/global/IP/user 信号量；读快速 429；超时 503；health/ready 旁路；flow 指标 | M11-20 | M | DONE（64 并发 0 错误；128 并发 429；QPS/Provider/Job/SSE 用户限额待补） |
+| M11-22 | 流控 Phase 2/3 实施 | QPS/登录/MCP/SSE/导出挂起；Provider 并发/超时/熔断；自适应读预算 | M11-21 | M | DONE（91 测试；adapt 默认关闭；DB acquire timeout 待补） |
 
 **M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
 

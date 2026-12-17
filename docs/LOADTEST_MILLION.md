@@ -114,6 +114,15 @@ Phase 1 流控上线后，100 万册 read ramp 结果：
 
 原始结果：`docs/loadtest/flow-ramp/`。设计/实施细节见 `docs/FLOW_CONTROL_DESIGN.md`。
 
+## 6.6 Phase 2 流控验证
+
+QPS/登录/MCP/SSE/导出挂起和 Provider 熔断上线后再次 ramp（64/128 并发）：
+
+- 64 并发：18,560 请求，0 错误，p95 41.64ms；
+- 128 并发：27,121 个 `429`，health/ready 0 错误；拒绝来自 per-IP/read 预算；
+- 原始结果：`docs/loadtest/flow-phase2/`；
+- 自适应限流已实现但默认关闭，Provider 熔断已启用。
+
 ## 7. 当前边界
 
 - 本次仅做 `read` ramp；没有在百万册数据上做写入/导出 ramp（1M 导出会生成巨量 XLSX，应单独安排）。

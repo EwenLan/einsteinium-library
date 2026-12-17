@@ -1501,3 +1501,11 @@ reserve/release 重放 -> 首次结果
 - HTTP/HTTPS 注入 ConnectInfo，per-IP 使用真实对端地址；认证中间件注入 Context，AuthUser 复用；
 - `/metrics` 增加 flow 统计；100 万册 64 并发 0 错误、p95 40.98ms；128 并发 42,471 个快速 429，health/ready 0 错误；
 - 后续：QPS 令牌桶、DB acquire timeout、Provider 熔断、Job/SSE 用户级限额。
+
+
+## 35. 流控 Phase 2/3 落地（2026-12-18）
+
+- QPS 令牌桶、登录 IP 限流、MCP 8/60、SSE 8/16、导出挂起 32/每用户 2；
+- Provider 保护层：4 并发、5s 超时、5 次连续失败熔断 30s；
+- 自适应读预算（AIMD 风格）实现，`adaptive_enabled` 默认关闭；
+- 100 万册 64 并发 0 错误；128 并发快速 429；91 个 Rust 测试。

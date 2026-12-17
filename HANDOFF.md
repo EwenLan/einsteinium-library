@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-18 05:40（Asia/Shanghai）
+> 最后更新：2026-12-18 06:15（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -420,6 +420,14 @@
 - 认证中间件先认证并注入 AuthContext，AuthUser 复用扩展；HTTP/HTTPS 注入 ConnectInfo 真实对端 IP；
 - `[flow]` 配置、`/metrics` 增加 flow 统计；部署后 64 并发 0 错误，128 并发 42,471 个 429 且 health/ready 0 错误；
 - 未实施：QPS 令牌桶、DB acquire timeout、Provider 熔断、Job/SSE 用户级限额；86 个 Rust 测试通过。
+
+### 2.54 第五十四段：流控 Phase 2/3（2026-12-18）
+
+- Phase 2：per-IP/per-user QPS 令牌桶（5000/s）、登录 IP 10/min、MCP 8 并发/60/min、SSE 8/16、导出挂起 32/每用户 2；
+- Phase 3：Provider 每源 4 并发/5s/连续 5 次失败熔断 30s；自适应读预算实现但默认关闭（`adaptive_enabled=false`）；
+- 100 万册 64 并发 18,560 请求 0 错误 p95 41.64ms；128 并发 27,121 个 429，health/ready 0 错误；
+- 91 个 Rust 测试通过，clippy 通过；报告流控结果在 `docs/loadtest/flow-phase2/`；
+- 尚未实施：DB acquire timeout、ImmediateGate 指标、导出产物 TTL、访问日志。
 
 ## 3. 需求结论（已确认）
 

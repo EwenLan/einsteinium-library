@@ -1,6 +1,6 @@
 # 流控方案设计
 
-> 状态：**Phase 1 已实施（2026-12-18）**；QPS 令牌桶、Provider 熔断、Job/SSE 用户级挂起等后续阶段仍未实施。前文第 1～12 节保留完整目标设计，实际落地字段和差异见第 15 节。基于 2026-12-18 的 100 万册 read ramp 结果：16～4096 并发无错误，吞吐约 4.5k RPS；8192 并发时 `/api/v1/books` 出现 16,004 次 5 秒客户端超时，服务端无 HTTP 5xx，但 SQLx 连接池出现 16,252 条 slow acquire 警告（最长约 3.59s）。
+> 状态：**Phase 1/2/3 已实施（2026-12-18）**；自适应限流已实现但默认关闭，DB acquire timeout 仍待补。前文第 1～12 节保留完整目标设计，实际落地字段和差异见第 15 节。基于 2026-12-18 的 100 万册 read ramp 结果：16～4096 并发无错误，吞吐约 4.5k RPS；8192 并发时 `/api/v1/books` 出现 16,004 次 5 秒客户端超时，服务端无 HTTP 5xx，但 SQLx 连接池出现 16,252 条 slow acquire 警告（最长约 3.59s）。
 
 ## 1. 目标与非目标
 
@@ -411,4 +411,24 @@ elib_sse_rejected_total
 
 - 8192 并发将由 64 个许可内的请求执行，其余快速 429；不再等 SQLx 连接池 5 秒；
 - 429 的拒绝来源会出现在 `/metrics` 的 `flow.rejected`，例如 `ip` 计数；
-- 未实施：QPS 令牌桶、`health_max_inflight`/`ready_max_inflight` 独立信号量、DB acquire timeout 配置、Provider 熔断、Job 挂起上限、SSE 每用户/每 IP、MCP token 独立限额。后续按 Phase 2/3 推进。
+- Phase 1 仅实现固定并发；Phase 2/3 的实际落地见第 16 节。
+
+
+## 16. Phase 2/3 落地（2026-12-18）
+
+### 新增控制
+
+- **QPS 令牌桶**：per-IP 默认 5000/s（burst 10000）、per-user 5000/s（burst 10000）；根据 100 万册 4.5k RPS 实测调高，避免与 64 在途预算冲突。
+- **登录**：per-IP 10 次/分钟；保留用户名失败锁定。
+- **MCP**：service token 独立 8 并发、60 次/分钟（burst 20）；使用 service:mcp 独立预算，不占浏览器用户桶。
+- **SSE**：全局 64、per-user 8、per-IP 16；许可由流生命周期持有，断开即释放。
+- **导出 Job**：全局挂起 32、每用户挂起 2；提交时原子检查，超限返回 503 JOB_QUEUE_FULL。
+- **Provider**：每个 Provider 4 并发、5 秒超时、连续 5 次失败熔断 30 秒；超时/错误计入失败，成功清零。
+- **自适应读预算**：`adaptive_enabled` 默认 false；开启后每秒根据读请求平均延迟调整 1 个读许可（平均 >100ms 减、<50ms 加，范围 16～64）。未验证前按设计保持关闭。
+
+### 验证
+
+- 91 个 Rust 测试通过，clippy 通过；
+- 100 万册 read ramp（Phase 2 配置）：64 并发 18,560 请求，0 错误，p95 41.64ms；128 并发 27,121 个 429，health/ready 0 错误；
+- 原始结果：`docs/loadtest/flow-phase2/`；
+- 尚未实施：DB acquire timeout、ImmediateGate 指标、导出产物 TTL、访问日志、MCP Job 工具、自适应默认启用。

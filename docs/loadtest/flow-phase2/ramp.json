@@ -1,0 +1,21 @@
+{
+  "mode": "read",
+  "stopped_at": 128,
+  "stop_reason": "errors",
+  "stages": [
+    {
+      "concurrency": 64,
+      "errors": 0,
+      "rps": 4517.258913213969,
+      "p95_ms": 41.638,
+      "report_dir": "/tmp/elib-flow-phase2/stage-64"
+    },
+    {
+      "concurrency": 128,
+      "errors": 27121,
+      "rps": 14748.54510490491,
+      "p95_ms": 35.713,
+      "report_dir": "/tmp/elib-flow-phase2/stage-128"
+    }
+  ]
+}

@@ -1037,7 +1037,7 @@
 ## ADR-062 分层流控与快速拒绝（Proposed）
 
 - **状态**：Accepted（2026-12-18，Phase 1 已实施；QPS/Provider/Job/SSE 用户级限额后续）
-- **Phase 1 实施备注**：实际 `/books` 预算调为 64、per-user 64；新增 metadata 类（外部 ISBN/封面查询，4 并发/5s 超时）。导出挂起上限、SSE 用户级、DB acquire timeout、QPS 令牌桶、Provider 熔断尚未实施。
+- **实施备注**：Phase 1/2/3 已落地：`/books` 64、per-user 64、metadata 4/5s、QPS、登录/MCP/SSE、导出挂起 32/每用户 2、Provider 4 并发/5s/5 次失败熔断 30s；自适应读预算默认关闭。DB acquire timeout、ImmediateGate 指标、导出产物 TTL、访问日志尚未实施。
 - **背景**：100 万册 read ramp 在 16～4096 并发无错误，吞吐平台约 4.5k RPS；8192 并发时 `/books` 16,004 次 5 秒客户端超时，服务端无 5xx，SQLx 读池出现 16,252 条 slow acquire 警告（最长约 3.59s）。当前只有 ImmediateGate、Job 队列容量和 SSE 连接上限，读路径没有在途准入，DB acquire timeout 过长。
 - **决策**：采用四层流控：接入层全局/路由/IP 信号量与令牌桶 → 鉴权 → 业务/DB 预算 → 有界队列。HTTP 读层不排队，拿不到许可快速返回 429/503；Immediate 命令保留 250ms 有界等待；DbActor/Job 队列有界；health/ready 独立预算。建议默认全局 128、read 64、`/books` 32、search 8、command 4、export 挂起 32、SSE 64；DB 读池 acquire timeout 500～750ms。统一 problem+json + Retry-After，补请求级指标和访问日志，分 Phase 0/1/2/3 实施。
 - **理由**：避免请求在 SQLite 池内堆积到 5 秒；保护单写者和 HTTP worker；让过载产生可识别的可重试错误，而不是客户端超时。
