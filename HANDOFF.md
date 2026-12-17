@@ -419,7 +419,7 @@
 - 实现 `crates/api/src/flow.rs`：global 128、read 父预算 64、路由预算、per-IP、认证后 per-user、1s/1.5s/3s 超时、429/503、Retry-After；
 - 认证中间件先认证并注入 AuthContext，AuthUser 复用扩展；HTTP/HTTPS 注入 ConnectInfo 真实对端 IP；
 - `[flow]` 配置、`/metrics` 增加 flow 统计；部署后 64 并发 0 错误，128 并发 42,471 个 429 且 health/ready 0 错误；
-- 未实施：QPS 令牌桶、DB acquire timeout、Provider 熔断、Job/SSE 用户级限额。
+- 未实施：QPS 令牌桶、DB acquire timeout、Provider 熔断、Job/SSE 用户级限额；86 个 Rust 测试通过。
 
 ## 3. 需求结论（已确认）
 
