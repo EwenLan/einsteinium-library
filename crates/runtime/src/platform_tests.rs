@@ -9,6 +9,7 @@ mod tests {
         ExecutionMode, JobPriority, JobState, JobSubmission, TransitionRule,
     };
     use serde_json::{Value, json};
+    use tokio::sync::Notify;
     use tokio::time::timeout;
 
     use crate::{AgentPlatform, RuntimeConfig};
@@ -202,5 +203,89 @@ mod tests {
             .expect("submit");
         let cancelled = platform.cancel(&view.id).await.expect("cancel");
         assert_eq!(cancelled.state, JobState::Cancelled);
+    }
+
+    struct BlockingAgent {
+        descriptor: AgentDescriptor,
+        started: Arc<Notify>,
+        release: Arc<Notify>,
+    }
+
+    #[async_trait]
+    impl Agent for BlockingAgent {
+        fn descriptor(&self) -> &AgentDescriptor {
+            &self.descriptor
+        }
+
+        async fn execute_effect(
+            &self,
+            _context: &EffectContext,
+            effect: &str,
+            _payload: &Value,
+        ) -> Result<EffectOutput, AgentError> {
+            if effect != "work" {
+                return Err(AgentError::Terminal("bad effect".to_string()));
+            }
+            self.started.notify_one();
+            self.release.notified().await;
+            Ok(EffectOutput {
+                result: Some(json!({"ok": true})),
+                artifact: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn export_pending_limit_rejects_same_owner() {
+        const TRANSITIONS: &[TransitionRule] = &[TransitionRule {
+            from: "queued",
+            event: "start",
+            to: "succeeded",
+            effects: &["work"],
+        }];
+        let started = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let agent: Arc<dyn Agent> = Arc::new(BlockingAgent {
+            descriptor: AgentDescriptor {
+                kind: "export_catalog",
+                mode: ExecutionMode::Durable,
+                class: ExecutionClass::Batch,
+                priority: JobPriority::Batch,
+                initial_state: "queued",
+                transitions: TRANSITIONS,
+                terminal_states: &["succeeded"],
+                effects: &["work"],
+            },
+            started: started.clone(),
+            release: release.clone(),
+        });
+        let platform = AgentPlatform::start(
+            RuntimeConfig {
+                export_max_pending: 1,
+                export_per_user_pending: 1,
+                ..config()
+            },
+            vec![agent],
+        )
+        .await
+        .expect("platform start");
+        platform
+            .submit(JobSubmission {
+                kind: "export_catalog".to_string(),
+                owner: "u1".to_string(),
+                payload: json!({}),
+            })
+            .await
+            .expect("first export");
+        started.notified().await;
+        let second = platform
+            .submit(JobSubmission {
+                kind: "export_catalog".to_string(),
+                owner: "u1".to_string(),
+                payload: json!({}),
+            })
+            .await;
+        assert!(matches!(second, Err(elib_jobs::JobClientError::QueueFull)));
+        release.notify_one();
     }
 }

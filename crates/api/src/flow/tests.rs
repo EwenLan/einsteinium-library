@@ -109,3 +109,17 @@ fn adaptive_reduces_and_recovers_read_budget() {
     assert_eq!(state.current(), 4);
     assert_eq!(semaphore.available_permits(), 4);
 }
+
+#[test]
+fn service_token_has_separate_mcp_budget() {
+    let flow = FlowControl::new(FlowConfig {
+        mcp_max_inflight: 1,
+        mcp_per_minute: 60.0,
+        mcp_burst: 20.0,
+        ..FlowConfig::default()
+    });
+    let first = flow.try_user("service:mcp", true).expect("first");
+    assert!(flow.try_user("service:mcp", true).is_err());
+    drop(first);
+    assert!(flow.try_user("service:mcp", true).is_ok());
+}
