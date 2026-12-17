@@ -55,7 +55,7 @@ impl Default for FlowConfig {
             enabled: true,
             global_max_inflight: 128,
             read_max_inflight: 64,
-            books_max_inflight: 32,
+            books_max_inflight: 64,
             search_max_inflight: 8,
             tags_max_inflight: 64,
             metrics_max_inflight: 64,
