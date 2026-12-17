@@ -251,7 +251,7 @@ cd tools/loadtest
 GOCACHE="$PWD/../../.gocache" GOOS=linux GOARCH=amd64 go build   -o ../../dist/elib-loadtest-linux-amd64 .
 ```
 
-测试结果与优化方案见 [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md)。当前生产服务器识别出并修复了 SSE 事件广播串流和 SQLite 读连接池竞争；5 万册完整容量基准仍需按 M10-01 补充。
+测试结果与优化方案见 [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md)；百万册递增并发结果见 [docs/LOADTEST_MILLION.md](docs/LOADTEST_MILLION.md)。当前服务器已扩充到 100 万册并实测到 8192 并发下的 5s 超时；写/导入/导出容量仍需按 M10-01 补充。
 
 ## 文档
 
@@ -265,5 +265,6 @@ GOCACHE="$PWD/../../.gocache" GOOS=linux GOARCH=amd64 go build   -o ../../dist/e
 | [docs/RUNTIME_ARCHITECTURE.md](docs/RUNTIME_ARCHITECTURE.md) | 单程序/固定线程/多 Worker/Agent+FSM 演进方案 |
 | [docs/AGENT_PLATFORM_DESIGN.md](docs/AGENT_PLATFORM_DESIGN.md) | 统一 Agent 平台、表驱动 FSM、Worker 调度与 outbox 详细设计 |
 | [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md) | Go 压测套件结果、根因分析与优化方案 |
+| [docs/LOADTEST_MILLION.md](docs/LOADTEST_MILLION.md) | 百万册递增并发压测与过载分析 |
 | [skills/elib-catalog/SKILL.md](skills/elib-catalog/SKILL.md) | Harness MCP Skill |
 | [mcp.example.json](mcp.example.json) | MCP 注册示例 |

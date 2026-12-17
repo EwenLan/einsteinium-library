@@ -1,0 +1,7 @@
+mode=read concurrency=32 duration=8.10s books=100
+total: count=38160 success=38160 errors=0 rps=4712.25 p50=4.03ms p95=21.19ms p99=26.04ms max=55.83ms
+/api/v1/books?limit=20           count=7632   ok=7632   err=0     rps=942.45  p50=17.54   p95=25.94   p99=29.07   max=55.83  ms
+/api/v1/health                   count=7632   ok=7632   err=0     rps=942.45  p50=0.75    p95=3.68    p99=6.07    max=13.74  ms
+/api/v1/metrics                  count=7632   ok=7632   err=0     rps=942.45  p50=4.34    p95=10.50   p99=14.20   max=43.50  ms
+/api/v1/ready                    count=7632   ok=7632   err=0     rps=942.45  p50=1.92    p95=6.03    p99=8.85    max=18.01  ms
+/api/v1/tags                     count=7632   ok=7632   err=0     rps=942.45  p50=6.25    p95=13.22   p99=16.26   max=43.27  ms

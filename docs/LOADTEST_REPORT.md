@@ -1,5 +1,7 @@
 # 性能压测报告（2026-12-15）
 
+> 后续百万册递增并发结果见 [LOADTEST_MILLION.md](LOADTEST_MILLION.md)。
+
 ## 1. 结论
 
 本次用 Go 压测套件对 Linux 服务器 `192.168.1.25` 上的 `elib serve` 做了四组压测，实测发现并修复了两个问题：

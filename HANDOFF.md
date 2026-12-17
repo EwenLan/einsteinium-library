@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-15 04:00（Asia/Shanghai）
+> 最后更新：2026-12-18 05:10（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -397,6 +397,14 @@
 - SQLite 读连接池 5→16（`[data].max_connections` 可配置）：读压测 3258→6092 RPS，p95 41.35→3.52ms；
 - 报告：`docs/LOADTEST_REPORT.md`；原始结果：`docs/loadtest/`；
 - 服务器已部署最终版本并 systemd active；79 个 Rust 测试通过；5 万册完整基准仍待 M10-01。
+
+### 2.51 第五十一段：百万册递增并发压测（2026-12-18）
+
+- 远程测试库扩到 1,000,000 本（999,994 seed + 6 原有），book_tags 999,994，DB 473MB，integrity_check ok；备份 `/tmp/elib-before-million-clean.db`；
+- Go 套件新增 `-ramp` 与 `seedcsv`；16→4096 并发读 0 错误，吞吐约 4.5k RPS；
+- 8192 并发出现 16,004 次 `/books` 5s client timeout，服务端 0 个 HTTP 5xx，SQLx 池 slow acquire 16,252 条（最长 3.59s）；
+- 报告：`docs/LOADTEST_MILLION.md`；结论是 16～32 并发后饱和，需请求级过载保护、按页加载 active loans、空查询专用路径；
+- 服务 active/ready；测试数据保留，seed CSV 已删除。
 
 ## 3. 需求结论（已确认）
 

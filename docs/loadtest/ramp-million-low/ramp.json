@@ -1,0 +1,56 @@
+{
+  "mode": "read",
+  "stopped_at": 0,
+  "stop_reason": "max-concurrency-reached",
+  "stages": [
+    {
+      "concurrency": 16,
+      "errors": 0,
+      "rps": 4279.380625792558,
+      "p95_ms": 12.907,
+      "report_dir": "/tmp/elib-ramp-million/stage-16"
+    },
+    {
+      "concurrency": 32,
+      "errors": 0,
+      "rps": 4712.248660736514,
+      "p95_ms": 21.187,
+      "report_dir": "/tmp/elib-ramp-million/stage-32"
+    },
+    {
+      "concurrency": 64,
+      "errors": 0,
+      "rps": 4684.046948536761,
+      "p95_ms": 40.27,
+      "report_dir": "/tmp/elib-ramp-million/stage-64"
+    },
+    {
+      "concurrency": 128,
+      "errors": 0,
+      "rps": 4537.856450092483,
+      "p95_ms": 89.69,
+      "report_dir": "/tmp/elib-ramp-million/stage-128"
+    },
+    {
+      "concurrency": 256,
+      "errors": 0,
+      "rps": 4552.348164724897,
+      "p95_ms": 188.262,
+      "report_dir": "/tmp/elib-ramp-million/stage-256"
+    },
+    {
+      "concurrency": 512,
+      "errors": 0,
+      "rps": 4532.530378685759,
+      "p95_ms": 419.993,
+      "report_dir": "/tmp/elib-ramp-million/stage-512"
+    },
+    {
+      "concurrency": 1024,
+      "errors": 0,
+      "rps": 4539.5345932616465,
+      "p95_ms": 914.27,
+      "report_dir": "/tmp/elib-ramp-million/stage-1024"
+    }
+  ]
+}

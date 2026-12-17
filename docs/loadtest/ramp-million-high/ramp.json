@@ -1,0 +1,28 @@
+{
+  "mode": "read",
+  "stopped_at": 8192,
+  "stop_reason": "errors",
+  "stages": [
+    {
+      "concurrency": 2048,
+      "errors": 0,
+      "rps": 4534.485419313534,
+      "p95_ms": 1919.611,
+      "report_dir": "/tmp/elib-ramp-million-high/stage-2048"
+    },
+    {
+      "concurrency": 4096,
+      "errors": 0,
+      "rps": 4270.658604741312,
+      "p95_ms": 4112.897,
+      "report_dir": "/tmp/elib-ramp-million-high/stage-4096"
+    },
+    {
+      "concurrency": 8192,
+      "errors": 16004,
+      "rps": 6647.75780934777,
+      "p95_ms": 5004.083,
+      "report_dir": "/tmp/elib-ramp-million-high/stage-8192"
+    }
+  ]
+}

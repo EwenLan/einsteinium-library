@@ -1,0 +1,68 @@
+{
+  "mode": "read",
+  "concurrency": 64,
+  "duration_sec": 8.117980118,
+  "books": 100,
+  "totals": {
+    "count": 38025,
+    "success": 38025,
+    "errors": 0,
+    "rps": 4684.046948536761,
+    "p50_ms": 8.631,
+    "p95_ms": 40.27,
+    "p99_ms": 50.559,
+    "max_ms": 65.097
+  },
+  "endpoints": {
+    "/api/v1/books?limit=20": {
+      "count": 7605,
+      "success": 7605,
+      "errors": 0,
+      "rps": 936.8093897073524,
+      "p50_ms": 33.466,
+      "p95_ms": 50.559,
+      "p99_ms": 59.383,
+      "max_ms": 65.097
+    },
+    "/api/v1/health": {
+      "count": 7605,
+      "success": 7605,
+      "errors": 0,
+      "rps": 936.8093897073524,
+      "p50_ms": 0.983,
+      "p95_ms": 4.32,
+      "p99_ms": 7.144,
+      "max_ms": 18.393
+    },
+    "/api/v1/metrics": {
+      "count": 7605,
+      "success": 7605,
+      "errors": 0,
+      "rps": 936.8093897073524,
+      "p50_ms": 9.648,
+      "p95_ms": 21.617,
+      "p99_ms": 28.2,
+      "max_ms": 41.84
+    },
+    "/api/v1/ready": {
+      "count": 7605,
+      "success": 7605,
+      "errors": 0,
+      "rps": 936.8093897073524,
+      "p50_ms": 4.053,
+      "p95_ms": 9.393,
+      "p99_ms": 13.526,
+      "max_ms": 27.624
+    },
+    "/api/v1/tags": {
+      "count": 7605,
+      "success": 7605,
+      "errors": 0,
+      "rps": 936.8093897073524,
+      "p50_ms": 15.414,
+      "p95_ms": 30.091,
+      "p99_ms": 37.175,
+      "max_ms": 49.089
+    }
+  }
+}

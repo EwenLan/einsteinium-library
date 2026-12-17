@@ -1,0 +1,74 @@
+{
+  "mode": "read",
+  "concurrency": 8192,
+  "duration_sec": 12.322951941,
+  "books": 100,
+  "totals": {
+    "count": 81920,
+    "success": 65916,
+    "errors": 16004,
+    "rps": 6647.75780934777,
+    "p50_ms": 335.739,
+    "p95_ms": 5004.083,
+    "p99_ms": 5031.364,
+    "max_ms": 5072.835,
+    "error_types": {
+      "Get \"https://127.0.0.1:8443/api/v1/books?limit=20\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)": 16004
+    }
+  },
+  "endpoints": {
+    "/api/v1/books?limit=20": {
+      "count": 16384,
+      "success": 380,
+      "errors": 16004,
+      "rps": 1329.5515618695538,
+      "p50_ms": 5000.774,
+      "p95_ms": 5031.364,
+      "p99_ms": 5054.89,
+      "max_ms": 5072.835,
+      "error_types": {
+        "Get \"https://127.0.0.1:8443/api/v1/books?limit=20\": context deadline exceeded (Client.Timeout exceeded while awaiting headers)": 16004
+      }
+    },
+    "/api/v1/health": {
+      "count": 16384,
+      "success": 16384,
+      "errors": 0,
+      "rps": 1329.5515618695538,
+      "p50_ms": 14.202,
+      "p95_ms": 103.599,
+      "p99_ms": 122.188,
+      "max_ms": 153.539
+    },
+    "/api/v1/metrics": {
+      "count": 16384,
+      "success": 16384,
+      "errors": 0,
+      "rps": 1329.5515618695538,
+      "p50_ms": 335.232,
+      "p95_ms": 433.591,
+      "p99_ms": 453.898,
+      "max_ms": 457.833
+    },
+    "/api/v1/ready": {
+      "count": 16384,
+      "success": 16384,
+      "errors": 0,
+      "rps": 1329.5515618695538,
+      "p50_ms": 174.64,
+      "p95_ms": 319.283,
+      "p99_ms": 332.854,
+      "max_ms": 342.297
+    },
+    "/api/v1/tags": {
+      "count": 16384,
+      "success": 16384,
+      "errors": 0,
+      "rps": 1329.5515618695538,
+      "p50_ms": 502.245,
+      "p95_ms": 553.252,
+      "p99_ms": 3500.336,
+      "max_ms": 4999.542
+    }
+  }
+}

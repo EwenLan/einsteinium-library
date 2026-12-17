@@ -1,0 +1,12 @@
+Date: 2026-12-18
+Host: fedora 7.3.8-200.fc44.x86_64 x86_64
+CPU: 6 vCPU
+Memory: 15Gi total (about 11Gi available after seed)
+Disk: 110G total, 42G available
+elib-server: release, systemd user unit elib.service, active
+Listen: 0.0.0.0:8443 + [::]:8443
+DB: 473 MB, books=1,000,000, book_tags=999,994, integrity_check=ok
+DB backup before seed: /tmp/elib-before-million-clean.db (39 MB)
+Active loans during test: 0
+Read pool: [data].max_connections=16
+Test binary: static linux/amd64 Go loadtest
