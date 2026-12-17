@@ -136,6 +136,20 @@ enum FlowClass {
 }
 
 impl FlowClass {
+    fn is_read(self) -> bool {
+        matches!(
+            self,
+            Self::Read
+                | Self::Books
+                | Self::Search
+                | Self::Tags
+                | Self::Metrics
+                | Self::Users
+                | Self::LoanList
+                | Self::ReservationList
+        )
+    }
+
     fn requires_auth(self) -> bool {
         matches!(
             self,
@@ -283,7 +297,8 @@ pub struct FlowControl {
 
 struct EdgeGuard {
     _global: OwnedSemaphorePermit,
-    _route: OwnedSemaphorePermit,
+    _read: Option<OwnedSemaphorePermit>,
+    _route: Option<OwnedSemaphorePermit>,
     _ip: OwnedSemaphorePermit,
 }
 
@@ -345,7 +360,6 @@ impl FlowControl {
 
     fn route_semaphore(&self, class: FlowClass) -> Option<&Arc<Semaphore>> {
         match class {
-            FlowClass::Read => Some(&self.read),
             FlowClass::Books => Some(&self.books),
             FlowClass::Search => Some(&self.search),
             FlowClass::Tags => Some(&self.tags),
@@ -356,7 +370,7 @@ impl FlowControl {
             FlowClass::Login => Some(&self.login),
             FlowClass::Command => Some(&self.command),
             FlowClass::Export => Some(&self.export),
-            FlowClass::Health | FlowClass::Sse | FlowClass::Other => None,
+            FlowClass::Read | FlowClass::Health | FlowClass::Sse | FlowClass::Other => None,
         }
     }
 
@@ -364,15 +378,27 @@ impl FlowControl {
         let global = Arc::clone(&self.global)
             .try_acquire_owned()
             .map_err(|_| RejectReason::Global)?;
-        let Some(route) = self.route_semaphore(class) else {
-            return Err(RejectReason::Route);
+        let read = if class.is_read() {
+            Some(
+                Arc::clone(&self.read)
+                    .try_acquire_owned()
+                    .map_err(|_| RejectReason::Route)?,
+            )
+        } else {
+            None
         };
-        let route = Arc::clone(route)
-            .try_acquire_owned()
-            .map_err(|_| RejectReason::Route)?;
+        let route = match self.route_semaphore(class) {
+            Some(semaphore) => Some(
+                Arc::clone(semaphore)
+                    .try_acquire_owned()
+                    .map_err(|_| RejectReason::Route)?,
+            ),
+            None => None,
+        };
         let ip = self.per_ip.try_acquire(ip).ok_or(RejectReason::Ip)?;
         Ok(EdgeGuard {
             _global: global,
+            _read: read,
             _route: route,
             _ip: ip,
         })
