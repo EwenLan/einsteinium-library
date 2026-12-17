@@ -378,6 +378,7 @@ impl FlowControl {
         let global = Arc::clone(&self.global)
             .try_acquire_owned()
             .map_err(|_| RejectReason::Global)?;
+        let ip = self.per_ip.try_acquire(ip).ok_or(RejectReason::Ip)?;
         let read = if class.is_read() {
             Some(
                 Arc::clone(&self.read)
@@ -395,7 +396,6 @@ impl FlowControl {
             ),
             None => None,
         };
-        let ip = self.per_ip.try_acquire(ip).ok_or(RejectReason::Ip)?;
         Ok(EdgeGuard {
             _global: global,
             _read: read,
@@ -612,6 +612,19 @@ mod tests {
         assert!(flow.try_edge(FlowClass::Books, "127.0.0.1").is_err());
         drop(first);
         assert!(flow.try_edge(FlowClass::Books, "127.0.0.1").is_ok());
+    }
+
+    #[tokio::test]
+    async fn per_ip_budget_is_independent() {
+        let flow = FlowControl::new(FlowConfig {
+            per_ip_max_inflight: 1,
+            books_max_inflight: 4,
+            ..FlowConfig::default()
+        });
+        let first = flow.try_edge(FlowClass::Books, "127.0.0.1").expect("first");
+        assert!(flow.try_edge(FlowClass::Books, "127.0.0.1").is_err());
+        assert!(flow.try_edge(FlowClass::Books, "127.0.0.2").is_ok());
+        drop(first);
     }
 
     #[tokio::test]
