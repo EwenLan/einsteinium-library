@@ -1033,3 +1033,13 @@
   - 重启丢任务；导入/导出/采编必须可重新执行；
   - 未来需要持久化时另立 `SqliteJobStore` 适配器与新 ADR，不直接在当前内存模型上“补表”。
 - **被否方案**：当前版本完整 jobs/outbox/lease 持久化（复杂/IO）；内存 Job + 异步落库（崩溃窗口）。
+
+## ADR-062 分层流控与快速拒绝（Proposed）
+
+- **状态**：Proposed（2026-12-18，设计稿，尚未实施）
+- **背景**：100 万册 read ramp 在 16～4096 并发无错误，吞吐平台约 4.5k RPS；8192 并发时 `/books` 16,004 次 5 秒客户端超时，服务端无 5xx，SQLx 读池出现 16,252 条 slow acquire 警告（最长约 3.59s）。当前只有 ImmediateGate、Job 队列容量和 SSE 连接上限，读路径没有在途准入，DB acquire timeout 过长。
+- **决策**：采用四层流控：接入层全局/路由/IP 信号量与令牌桶 → 鉴权 → 业务/DB 预算 → 有界队列。HTTP 读层不排队，拿不到许可快速返回 429/503；Immediate 命令保留 250ms 有界等待；DbActor/Job 队列有界；health/ready 独立预算。建议默认全局 128、read 64、`/books` 32、search 8、command 4、export 挂起 32、SSE 64；DB 读池 acquire timeout 500～750ms。统一 problem+json + Retry-After，补请求级指标和访问日志，分 Phase 0/1/2/3 实施。
+- **理由**：避免请求在 SQLite 池内堆积到 5 秒；保护单写者和 HTTP worker；让过载产生可识别的可重试错误，而不是客户端超时。
+- **代价**：过载时主动拒绝部分请求；需要校准 per-IP/per-user 限额；需要新增中间件、指标和测试；`flow.enabled=false` 可先观察再拒绝。
+- **待确认**：是否接受读接口快速 429/503、per-IP/per-user 默认值、可接受拒绝率、导出挂起 32/每用户 2、是否后续引入自适应限流。
+- **相关文档**：`docs/FLOW_CONTROL_DESIGN.md`、`docs/LOADTEST_MILLION.md`。

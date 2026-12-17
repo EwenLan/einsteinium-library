@@ -300,6 +300,7 @@
 | M11-17 | command_idempotency Phase 2（缓存，后续 Backlog） | 内存 LRU + singleflight；SQLite write-through；先 commit 后写缓存；命中重放；当前版本不做 | M11-16 | M | BACKLOG |
 | M11-18 | Go 性能压测套件 | 读/写/导出/混合并发；延迟分位与错误分类；journalctl 日志；报告与优化方案 | M11-15 | M | DONE（`tools/loadtest`；小数据集基线） |
 | M11-19 | 百万册递增并发压测 | 1,000,000 册；逐级提高并发；记录错误、延迟、池等待；给出过载保护方案 | M11-18 | M | DONE（16→8192 并发；8192 出现 16,004 次 5s 超时） |
+| M11-20 | 流控方案设计 | 分层准入、路由预算、错误语义、配置、指标、分阶段实施 | M11-19 | M | DONE（`docs/FLOW_CONTROL_DESIGN.md`；实施待确认） |
 
 **M11 出口**：固定线程/Worker 可观测；长任务崩溃可恢复；队列有界；单程序三子命令可用。
 

@@ -1483,3 +1483,13 @@ reserve/release 重放 -> 首次结果
 - 8192 并发下 `/books` 16,004 次 5s 客户端超时；服务端无 5xx，SQLx 连接池 slow acquire 16,252 条；
 - 过载保护方案：请求超时/在途队列上限/503 或 429、按页查询 active loans、空关键词专用 list_recent、鉴权缓存；
 - 写/导入/导出的百万册容量仍未测。
+
+
+## 33. 流控方案（2026-12-18，设计稿）
+
+- 详见 `docs/FLOW_CONTROL_DESIGN.md`；
+- HTTP 层不排队：读请求获得许可否则 429，命令保留 250ms 有界等待；
+- 建议默认：全局 128、read 64、/books 32、search 8、command 4、export 挂起 32、SSE 64；
+- DB 读池 acquire timeout 500～750ms；DbActor 写队列有界并返回 503；
+- 目标：8192 并发不再出现 5s 客户端超时，而是快速 429/503；health/ready 保持可用；
+- **尚未实施**，先做 Phase 0 观测与 Phase 1 读保护。

@@ -251,7 +251,7 @@ cd tools/loadtest
 GOCACHE="$PWD/../../.gocache" GOOS=linux GOARCH=amd64 go build   -o ../../dist/elib-loadtest-linux-amd64 .
 ```
 
-测试结果与优化方案见 [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md)；百万册递增并发结果见 [docs/LOADTEST_MILLION.md](docs/LOADTEST_MILLION.md)。当前服务器已扩充到 100 万册并实测到 8192 并发下的 5s 超时；写/导入/导出容量仍需按 M10-01 补充。
+测试结果与优化方案见 [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md)；百万册递增并发结果见 [docs/LOADTEST_MILLION.md](docs/LOADTEST_MILLION.md)。当前服务器已扩充到 100 万册并实测到 8192 并发下的 5s 超时；写/导入/导出容量仍需按 M10-01 补充。流控设计见 [docs/FLOW_CONTROL_DESIGN.md](docs/FLOW_CONTROL_DESIGN.md)，尚未实施。
 
 ## 文档
 
@@ -266,5 +266,6 @@ GOCACHE="$PWD/../../.gocache" GOOS=linux GOARCH=amd64 go build   -o ../../dist/e
 | [docs/AGENT_PLATFORM_DESIGN.md](docs/AGENT_PLATFORM_DESIGN.md) | 统一 Agent 平台、表驱动 FSM、Worker 调度与 outbox 详细设计 |
 | [docs/LOADTEST_REPORT.md](docs/LOADTEST_REPORT.md) | Go 压测套件结果、根因分析与优化方案 |
 | [docs/LOADTEST_MILLION.md](docs/LOADTEST_MILLION.md) | 百万册递增并发压测与过载分析 |
+| [docs/FLOW_CONTROL_DESIGN.md](docs/FLOW_CONTROL_DESIGN.md) | 流控方案设计：分层准入、错误语义、配置与实施计划 |
 | [skills/elib-catalog/SKILL.md](skills/elib-catalog/SKILL.md) | Harness MCP Skill |
 | [mcp.example.json](mcp.example.json) | MCP 注册示例 |
