@@ -1,0 +1,10 @@
+mode=read concurrency=128 duration=6.13s books=100
+total: count=94295 success=51824 errors=42471 rps=15391.76 p50=3.33ms p95=35.16ms p99=52.23ms max=81.58ms
+/api/v1/books?limit=20           count=18859  ok=5083   err=13776 rps=3078.35 p50=2.83    p95=52.19   p99=61.84   max=81.58  ms
+  error 13776: HTTP 429: 当前请求过多，请稍后重试
+/api/v1/health                   count=18859  ok=18859  err=0     rps=3078.35 p50=1.87    p95=6.30    p99=9.80    max=22.00  ms
+/api/v1/metrics                  count=18859  ok=4531   err=14328 rps=3078.35 p50=2.64    p95=24.03   p99=31.15   max=57.81  ms
+  error 14328: HTTP 429: 当前请求过多，请稍后重试
+/api/v1/ready                    count=18859  ok=18859  err=0     rps=3078.35 p50=8.24    p95=16.28   p99=22.37   max=37.64  ms
+/api/v1/tags                     count=18859  ok=4492   err=14367 rps=3078.35 p50=2.62    p95=28.56   p99=36.74   max=56.56  ms
+  error 14367: HTTP 429: 当前请求过多，请稍后重试

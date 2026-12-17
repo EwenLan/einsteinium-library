@@ -1,6 +1,6 @@
-# 流控方案设计（Proposal）
+# 流控方案设计
 
-> 状态：**设计稿，尚未实施**。基于 2026-12-18 的 100 万册 read ramp 结果：16～4096 并发无错误，吞吐约 4.5k RPS；8192 并发时 `/api/v1/books` 出现 16,004 次 5 秒客户端超时，服务端无 HTTP 5xx，但 SQLx 连接池出现 16,252 条 slow acquire 警告（最长约 3.59s）。
+> 状态：**Phase 1 已实施（2026-12-18）**；QPS 令牌桶、Provider 熔断、Job/SSE 用户级挂起等后续阶段仍未实施。前文第 1～12 节保留完整目标设计，实际落地字段和差异见第 15 节。基于 2026-12-18 的 100 万册 read ramp 结果：16～4096 并发无错误，吞吐约 4.5k RPS；8192 并发时 `/api/v1/books` 出现 16,004 次 5 秒客户端超时，服务端无 HTTP 5xx，但 SQLx 连接池出现 16,252 条 slow acquire 警告（最长约 3.59s）。
 
 ## 1. 目标与非目标
 
@@ -93,13 +93,13 @@
 路由级预算建议：
 
 ```text
-GET /api/v1/books       32
+GET /api/v1/books       64
 GET /api/v1/books?q=     8   （覆盖上面的总预算，按更严格者执行）
-GET /api/v1/tags        16
-GET /api/v1/metrics      8
-GET /api/v1/users        8
-GET /api/v1/loans        8
-GET /api/v1/reservations 8
+GET /api/v1/tags        64
+GET /api/v1/metrics      64
+GET /api/v1/users        32
+GET /api/v1/loans        32
+GET /api/v1/reservations 32
 总 Read                 64
 ```
 
@@ -202,7 +202,7 @@ mcp_per_token:      60 次/分钟（burst 20），并发 8
 5. **用户公平**：per-user/per-token 桶保证一个客户端不能耗尽全局；Web 客户端与 MCP 分桶。
 6. **不采用**“先到先得无限队列”；只在任务队列内保持有界排队，HTTP 读层快速拒绝。
 
-## 9. 配置草案
+## 9. 配置草案（完整目标；Phase 1 实际字段见 §15）
 
 ```toml
 [flow]
@@ -211,13 +211,13 @@ global_max_inflight = 128
 health_max_inflight = 8
 ready_max_inflight = 4
 read_max_inflight = 64
-books_max_inflight = 32
+books_max_inflight = 64
 search_max_inflight = 8
-tags_max_inflight = 16
-metrics_max_inflight = 8
-users_max_inflight = 8
-loan_list_max_inflight = 8
-reservation_list_max_inflight = 8
+tags_max_inflight = 64
+metrics_max_inflight = 64
+users_max_inflight = 32
+loan_list_max_inflight = 32
+reservation_list_max_inflight = 32
 login_max_inflight = 4
 command_max_inflight = 4          # 与 runtime.immediate_max_inflight 对齐
 export_max_pending = 32
@@ -366,3 +366,49 @@ elib_sse_rejected_total
 6. 流控配置修改是否需要热更新（当前设计为重启生效）？
 
 在这些问题确认前，建议先按 Phase 0/Phase 1 实施可观测性和读保护，不一次性启用所有用户级限流。
+
+
+## 15. Phase 1 实际实施（2026-12-18）
+
+已实现：
+
+- `crates/api/src/flow.rs`：接入层 global、read 父预算、路由预算、per-IP、认证后 per-user；
+- `FlowConfig` 通过 `[flow]` 配置加载，修改需重启（按确认结果不做热更新）；
+- 读请求无等待，许可不足返回 `429 FLOW_CONCURRENCY_LIMITED`；配置 `Retry-After`；
+- 处理超时返回 `503 FLOW_REQUEST_TIMEOUT`；`health`/`ready` 跳过流控；
+- 认证中间件在流控后执行一次，`AuthUser` 复用扩展中的 `AuthContext`；
+- HTTPS/HTTP 均注入 `ConnectInfo<SocketAddr>`，per-IP 使用真实对端 IP；
+- `/api/v1/metrics` 保留 JobStats 字段并新增 `flow` 统计。
+
+实际默认值：
+
+| 配置 | 值 |
+| --- | ---: |
+| global_max_inflight | 128 |
+| read_max_inflight（所有读共享） | 64 |
+| books_max_inflight | 64 |
+| search_max_inflight | 8 |
+| tags_max_inflight | 64 |
+| metrics_max_inflight | 64 |
+| users_max_inflight | 32 |
+| loan_list_max_inflight / reservation_list_max_inflight | 32 |
+| login_max_inflight | 4 |
+| command_max_inflight | 4 |
+| export_max_inflight | 8 |
+| metadata_max_inflight | 4（ISBN/封面外部查询） |
+| per_ip_max_inflight | **64** |
+| per_user_max_inflight | **64** |
+| read_timeout_ms / search_timeout_ms / write_timeout_ms | 1000 / 1500 / 1000 |
+| metadata_timeout_ms | 5000（外部书目查询） |
+| retry_after_seconds | 1 |
+
+验证结果（100 万册，`docs/loadtest/flow-ramp/`）：
+
+| 并发 | 总请求 | 成功 | 429 | p95 | 说明 |
+| ---: | ---: | ---: | ---: | ---: | --- |
+| 64 | 28,445 | 28,445 | 0 | 40.98ms | 全部通过 |
+| 128 | 94,295 | 51,824 | 42,471 | 35.16ms | 拒绝来自 per-IP/read 预算，health/ready 0 错误 |
+
+- 8192 并发将由 64 个许可内的请求执行，其余快速 429；不再等 SQLx 连接池 5 秒；
+- 429 的拒绝来源会出现在 `/metrics` 的 `flow.rejected`，例如 `ip` 计数；
+- 未实施：QPS 令牌桶、`health_max_inflight`/`ready_max_inflight` 独立信号量、DB acquire timeout 配置、Provider 熔断、Job 挂起上限、SSE 每用户/每 IP、MCP token 独立限额。后续按 Phase 2/3 推进。

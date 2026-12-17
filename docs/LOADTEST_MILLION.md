@@ -103,6 +103,17 @@ PRAGMA integrity_check: ok
 - 对 `/books` 在 100 万册下做 pprof/查询计划回归；
 - 在发布前增加短时 ramp smoke test（如 16/64/256 并发，p95 超阈值即失败）。
 
+## 6.5 流控实施后的验证
+
+Phase 1 流控上线后，100 万册 read ramp 结果：
+
+- 64 并发：28,445 请求，0 错误，p95 40.98ms；
+- 128 并发：94,295 请求，51,824 成功，42,471 个 `429`，health/ready 0 错误；
+- `/metrics` 的 `flow.rejected` 显示拒绝来自 per-IP/read 预算；
+- 之前的 8192 并发不再直接进入 SQLx 池等待；超出 64 许可的读请求快速拒绝。
+
+原始结果：`docs/loadtest/flow-ramp/`。设计/实施细节见 `docs/FLOW_CONTROL_DESIGN.md`。
+
 ## 7. 当前边界
 
 - 本次仅做 `read` ramp；没有在百万册数据上做写入/导出 ramp（1M 导出会生成巨量 XLSX，应单独安排）。

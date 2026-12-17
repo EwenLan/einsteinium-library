@@ -1493,3 +1493,11 @@ reserve/release 重放 -> 首次结果
 - DB 读池 acquire timeout 500～750ms；DbActor 写队列有界并返回 503；
 - 目标：8192 并发不再出现 5s 客户端超时，而是快速 429/503；health/ready 保持可用；
 - **尚未实施**，先做 Phase 0 观测与 Phase 1 读保护。
+
+
+## 34. 流控 Phase 1 落地（2026-12-18）
+
+- `flow.rs`：global 128、read 64、路由预算、per-IP 64、per-user 64；读快速 429，处理超时 503；
+- HTTP/HTTPS 注入 ConnectInfo，per-IP 使用真实对端地址；认证中间件注入 Context，AuthUser 复用；
+- `/metrics` 增加 flow 统计；100 万册 64 并发 0 错误、p95 40.98ms；128 并发 42,471 个快速 429，health/ready 0 错误；
+- 后续：QPS 令牌桶、DB acquire timeout、Provider 熔断、Job/SSE 用户级限额。

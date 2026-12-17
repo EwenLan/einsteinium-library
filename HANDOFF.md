@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-18 05:20（Asia/Shanghai）
+> 最后更新：2026-12-18 05:40（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -412,6 +412,14 @@
 - 设计四层准入：IP/全局/路由信号量 → 鉴权 → 业务/DB 预算 → 有界队列；读快速拒绝、命令短等待、导出有界挂起；
 - 明确 429/503、Retry-After、路由预算、DB acquire timeout、指标、验收与 Phase 0/1/2/3；
 - **尚未实施**；默认建议 read 总在途 64、/books 32、search 8，等待用户确认决策点后先做 Phase 0/1。
+
+### 2.53 第五十三段：流控 Phase 1 实施（2026-12-18）
+
+- 按用户确认：读接口超限快速 429/503；per-IP=64、per-user=64；不设拒绝比例上限；配置修改需重启；
+- 实现 `crates/api/src/flow.rs`：global 128、read 父预算 64、路由预算、per-IP、认证后 per-user、1s/1.5s/3s 超时、429/503、Retry-After；
+- 认证中间件先认证并注入 AuthContext，AuthUser 复用扩展；HTTP/HTTPS 注入 ConnectInfo 真实对端 IP；
+- `[flow]` 配置、`/metrics` 增加 flow 统计；部署后 64 并发 0 错误，128 并发 42,471 个 429 且 health/ready 0 错误；
+- 未实施：QPS 令牌桶、DB acquire timeout、Provider 熔断、Job/SSE 用户级限额。
 
 ## 3. 需求结论（已确认）
 
