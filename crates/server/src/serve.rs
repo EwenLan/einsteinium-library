@@ -314,7 +314,11 @@ fn bind_listeners(
                 return Err(error).with_context(|| format!("监听 {addr} 失败"));
             }
             Err(error) => {
-                tracing::warn!(%addr, %error, "附加地址监听失败，已跳过（服务继续在其它地址上运行）");
+                tracing::warn!(
+                    %addr,
+                    %error,
+                    "附加地址监听失败，已跳过（服务继续在其它地址上运行）"
+                );
             }
         }
     }

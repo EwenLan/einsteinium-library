@@ -43,7 +43,8 @@ pub struct ServerConfig {
     pub https_port: u16,
     #[serde(default = "default_true")]
     pub enable_https: bool,
-    /// 现在默认就是单端口 HTTPS，Cookie 一律加 `Secure`；只有把 `enable_https` 关掉才需要设成 false。
+    /// 默认单端口 HTTPS，Cookie 一律加 `Secure`；
+    /// 只有把 `enable_https` 关掉才需要设成 false。
     #[serde(default = "default_true")]
     pub cookie_secure: bool,
     /// 手机访问用的地址（IP 或主机名）。空 = 启动时自动探测本机地址。

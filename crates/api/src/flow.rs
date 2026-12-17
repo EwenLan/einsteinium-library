@@ -16,111 +16,17 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use elib_app::AuthContext;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::auth::{service_context, session_token};
 use crate::{ApiError, ApiState};
+mod config;
+#[cfg(test)]
+mod tests;
 
+pub use config::FlowConfig;
 const MAX_TRACKED_KEYS: usize = 4096;
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(default)]
-pub struct FlowConfig {
-    pub enabled: bool,
-    pub global_max_inflight: usize,
-    pub read_max_inflight: usize,
-    pub books_max_inflight: usize,
-    pub search_max_inflight: usize,
-    pub tags_max_inflight: usize,
-    pub metrics_max_inflight: usize,
-    pub users_max_inflight: usize,
-    pub loan_list_max_inflight: usize,
-    pub reservation_list_max_inflight: usize,
-    pub login_max_inflight: usize,
-    pub command_max_inflight: usize,
-    pub export_max_inflight: usize,
-    pub metadata_max_inflight: usize,
-    pub per_ip_max_inflight: usize,
-    pub per_user_max_inflight: usize,
-    pub read_timeout_ms: u64,
-    pub search_timeout_ms: u64,
-    pub write_timeout_ms: u64,
-    pub login_timeout_ms: u64,
-    pub metadata_timeout_ms: u64,
-    pub retry_after_seconds: u64,
-}
-
-impl Default for FlowConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            global_max_inflight: 128,
-            read_max_inflight: 64,
-            books_max_inflight: 64,
-            search_max_inflight: 8,
-            tags_max_inflight: 64,
-            metrics_max_inflight: 64,
-            users_max_inflight: 32,
-            loan_list_max_inflight: 32,
-            reservation_list_max_inflight: 32,
-            login_max_inflight: 4,
-            command_max_inflight: 4,
-            export_max_inflight: 8,
-            metadata_max_inflight: 4,
-            per_ip_max_inflight: 64,
-            per_user_max_inflight: 64,
-            read_timeout_ms: 1000,
-            search_timeout_ms: 1500,
-            write_timeout_ms: 1000,
-            login_timeout_ms: 3000,
-            metadata_timeout_ms: 5000,
-            retry_after_seconds: 1,
-        }
-    }
-}
-
-impl FlowConfig {
-    pub fn validate(&self) -> Result<(), String> {
-        if !self.enabled {
-            return Ok(());
-        }
-        let values = [
-            self.global_max_inflight,
-            self.read_max_inflight,
-            self.books_max_inflight,
-            self.search_max_inflight,
-            self.tags_max_inflight,
-            self.metrics_max_inflight,
-            self.users_max_inflight,
-            self.loan_list_max_inflight,
-            self.reservation_list_max_inflight,
-            self.login_max_inflight,
-            self.command_max_inflight,
-            self.export_max_inflight,
-            self.metadata_max_inflight,
-            self.per_ip_max_inflight,
-            self.per_user_max_inflight,
-        ];
-        if values.contains(&0) {
-            return Err("flow 的并发上限必须大于 0".to_string());
-        }
-        if self.global_max_inflight < self.read_max_inflight {
-            return Err("flow.global_max_inflight 不能小于 read_max_inflight".to_string());
-        }
-        if self.read_max_inflight < self.books_max_inflight {
-            return Err("flow.read_max_inflight 不能小于 books_max_inflight".to_string());
-        }
-        if self.read_timeout_ms == 0
-            || self.search_timeout_ms == 0
-            || self.write_timeout_ms == 0
-            || self.login_timeout_ms == 0
-        {
-            return Err("flow 超时必须大于 0".to_string());
-        }
-        Ok(())
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum FlowClass {
@@ -590,89 +496,5 @@ pub async fn flow_middleware(
     match tokio::time::timeout(timeout, next.run(request)).await {
         Ok(response) => response,
         Err(_) => flow_timeout(&state),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn defaults_are_sane() {
-        let config = FlowConfig::default();
-        assert!(config.validate().is_ok());
-        assert_eq!(config.per_ip_max_inflight, 64);
-        assert_eq!(config.per_user_max_inflight, 64);
-        assert_eq!(config.read_max_inflight, 64);
-    }
-
-    #[test]
-    fn keyed_limiter_limits_one_key_only() {
-        let limiter = KeyedLimiter::new(1);
-        let first = limiter.try_acquire("a").expect("first");
-        assert!(limiter.try_acquire("a").is_none());
-        assert!(limiter.try_acquire("b").is_some());
-        drop(first);
-        assert!(limiter.try_acquire("a").is_some());
-    }
-
-    #[tokio::test]
-    async fn route_budget_rejects_without_waiting() {
-        let flow = FlowControl::new(FlowConfig {
-            global_max_inflight: 4,
-            books_max_inflight: 1,
-            per_ip_max_inflight: 4,
-            ..FlowConfig::default()
-        });
-        let first = flow.try_edge(FlowClass::Books, "127.0.0.1").expect("first");
-        assert!(flow.try_edge(FlowClass::Books, "127.0.0.1").is_err());
-        drop(first);
-        assert!(flow.try_edge(FlowClass::Books, "127.0.0.1").is_ok());
-    }
-
-    #[tokio::test]
-    async fn per_ip_budget_is_independent() {
-        let flow = FlowControl::new(FlowConfig {
-            per_ip_max_inflight: 1,
-            books_max_inflight: 4,
-            ..FlowConfig::default()
-        });
-        let first = flow.try_edge(FlowClass::Books, "127.0.0.1").expect("first");
-        assert!(flow.try_edge(FlowClass::Books, "127.0.0.1").is_err());
-        assert!(flow.try_edge(FlowClass::Books, "127.0.0.2").is_ok());
-        drop(first);
-    }
-
-    #[tokio::test]
-    async fn user_budget_is_per_user() {
-        let flow = FlowControl::new(FlowConfig {
-            per_user_max_inflight: 1,
-            ..FlowConfig::default()
-        });
-        let first = flow.try_user("user-a").expect("first");
-        assert!(flow.try_user("user-a").is_err());
-        assert!(flow.try_user("user-b").is_ok());
-        drop(first);
-        assert!(flow.try_user("user-a").is_ok());
-    }
-
-    #[test]
-    fn reject_response_sets_retry_after() {
-        let mut response = Response::new(axum::body::Body::empty());
-        insert_retry_after(&mut response, 2);
-        assert_eq!(
-            response
-                .headers()
-                .get(header::RETRY_AFTER)
-                .and_then(|value| value.to_str().ok()),
-            Some("2")
-        );
-    }
-
-    #[test]
-    fn query_detection() {
-        assert!(has_non_empty_query(Some("q=abc"), "q"));
-        assert!(!has_non_empty_query(Some("q="), "q"));
-        assert!(!has_non_empty_query(Some("tag=x"), "q"));
     }
 }
