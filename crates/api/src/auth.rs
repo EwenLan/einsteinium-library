@@ -95,6 +95,12 @@ impl FromRequestParts<Arc<ApiState>> for AuthUser {
         parts: &mut axum::http::request::Parts,
         state: &Arc<ApiState>,
     ) -> Result<Self, Self::Rejection> {
+        if let Some(context) = parts.extensions.get::<AuthContext>().cloned() {
+            if context.session_id != "service:mcp" {
+                validate_write_request(parts, &context, &state.lan_url)?;
+            }
+            return Ok(Self(context));
+        }
         if let Some(context) = service_context(state, &parts.headers) {
             return Ok(Self(context));
         }
@@ -412,7 +418,7 @@ fn is_lan_host(host: &str) -> bool {
     }
 }
 
-fn service_context(state: &ApiState, headers: &HeaderMap) -> Option<AuthContext> {
+pub(crate) fn service_context(state: &ApiState, headers: &HeaderMap) -> Option<AuthContext> {
     let expected = state.mcp_token.as_deref()?;
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let token = value.strip_prefix("Bearer ")?;
@@ -434,7 +440,7 @@ fn service_context(state: &ApiState, headers: &HeaderMap) -> Option<AuthContext>
     })
 }
 
-fn session_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
     headers
         .get_all(header::COOKIE)
         .iter()

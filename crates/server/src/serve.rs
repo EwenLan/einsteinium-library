@@ -1,9 +1,19 @@
+use std::convert::Infallible;
+use std::future::{Future, Ready, ready};
 use std::net::{SocketAddr, TcpListener};
+use std::pin::Pin;
+use std::task::{Context as TaskContext, Poll};
 
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::Request;
+use axum::response::Response;
+use hyper::body::Incoming;
 use socket2::{Domain, Protocol, Socket, Type};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use tower::Service;
 
 use anyhow::Context;
 use axum::Router;
@@ -232,6 +242,7 @@ fn build_state(
         jobs,
         immediate_gate: Arc::new(ImmediateGate::new(config.runtime.immediate_max_inflight)),
         sse_limiter: elib_api::SseLimiter::new(config.runtime.sse_max_connections),
+        flow: Arc::new(elib_api::FlowControl::new(config.flow.clone())),
         readiness: services.readiness,
         mcp_token: std::env::var("ELIB_MCP_TOKEN").ok().or_else(|| {
             let value = config.mcp.token.trim().to_string();
@@ -329,6 +340,53 @@ async fn run_servers(
     Ok(())
 }
 
+#[derive(Clone)]
+struct PeerMakeService {
+    router: Router,
+}
+
+impl Service<SocketAddr> for PeerMakeService {
+    type Response = PeerService;
+    type Error = Infallible;
+    type Future = Ready<Result<Self::Response, Self::Error>>;
+
+    fn poll_ready(&mut self, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, addr: SocketAddr) -> Self::Future {
+        ready(Ok(PeerService {
+            router: self.router.clone(),
+            addr,
+        }))
+    }
+}
+
+#[derive(Clone)]
+struct PeerService {
+    router: Router,
+    addr: SocketAddr,
+}
+
+impl Service<Request<Incoming>> for PeerService {
+    type Response = Response<Body>;
+    type Error = Infallible;
+    type Future = Pin<Box<dyn Future<Output = Result<Self::Response, Self::Error>> + Send>>;
+
+    fn poll_ready(&mut self, _cx: &mut TaskContext<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, mut request: Request<Incoming>) -> Self::Future {
+        let mut router = self.router.clone();
+        let addr = self.addr;
+        Box::pin(async move {
+            request.extensions_mut().insert(ConnectInfo(addr));
+            router.call(request).await
+        })
+    }
+}
+
 fn spawn_https(
     addr: SocketAddr,
     listener: std::net::TcpListener,
@@ -339,7 +397,7 @@ fn spawn_https(
     tokio::spawn(async move {
         match axum_server::from_tcp_rustls(listener, tls) {
             Ok(server) => {
-                if let Err(error) = server.serve(app.into_make_service()).await {
+                if let Err(error) = server.serve(PeerMakeService { router: app }).await {
                     tracing::error!(%addr, %error, "HTTPS 服务退出");
                 }
             }
@@ -357,7 +415,12 @@ fn spawn_http(
     let listener = tokio::net::TcpListener::from_std(listener)
         .with_context(|| format!("接管 HTTP {addr} 失败"))?;
     Ok(tokio::spawn(async move {
-        if let Err(error) = axum::serve(listener, app).await {
+        if let Err(error) = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        {
             tracing::error!(%addr, %error, "HTTP 服务退出");
         }
     }))

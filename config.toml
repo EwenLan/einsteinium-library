@@ -36,6 +36,28 @@ auto_generate = true
 # true = 启动时若当前访问地址不在证书 SAN 里，自动用原 CA 重签服务器证书（手机无需重新安装 CA）。
 regenerate_on_ip_change = true
 
+[flow]
+enabled = true
+global_max_inflight = 128
+read_max_inflight = 64
+books_max_inflight = 32
+search_max_inflight = 8
+tags_max_inflight = 16
+metrics_max_inflight = 8
+users_max_inflight = 8
+loan_list_max_inflight = 8
+reservation_list_max_inflight = 8
+login_max_inflight = 4
+command_max_inflight = 4
+export_max_inflight = 8
+per_ip_max_inflight = 64
+per_user_max_inflight = 64
+read_timeout_ms = 1000
+search_timeout_ms = 1500
+write_timeout_ms = 1000
+login_timeout_ms = 3000
+retry_after_seconds = 1
+
 [runtime]
 # 固定线程/Worker 基线（当前 MacBook：4/8/2/1/1）
 worker_threads = 4

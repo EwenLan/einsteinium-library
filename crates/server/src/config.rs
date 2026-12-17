@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use elib_api::FlowConfig;
 use elib_runtime::RuntimeConfig;
 use serde::Deserialize;
 
@@ -16,6 +17,8 @@ pub struct Config {
     pub runtime: RuntimeConfig,
     #[serde(default)]
     pub mcp: McpConfig,
+    #[serde(default)]
+    pub flow: FlowConfig,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -145,6 +148,10 @@ impl Config {
         }
         // 提前校验地址族，避免服务起来后才发现配错。
         crate::net::AddressFamily::parse(&config.server.address_family)?;
+        config
+            .flow
+            .validate()
+            .map_err(|message| anyhow::anyhow!(message))?;
         Ok(config)
     }
 }

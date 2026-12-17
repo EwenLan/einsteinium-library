@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::{
-    Router,
+    Router, middleware,
     routing::{get, patch, post},
 };
 use elib_app::{
@@ -15,6 +15,7 @@ mod auth;
 mod books;
 mod commands;
 mod errors;
+mod flow;
 mod health;
 mod jobs;
 mod loans;
@@ -23,6 +24,7 @@ mod sse;
 mod users;
 
 pub use errors::ApiError;
+pub use flow::{FlowConfig, FlowControl, FlowStats};
 pub use sse::SseLimiter;
 
 #[derive(Clone)]
@@ -38,6 +40,7 @@ pub struct ApiState {
     pub mcp_token: Option<String>,
     pub sse_limiter: SseLimiter,
     pub readiness: Arc<dyn Readiness>,
+    pub flow: Arc<FlowControl>,
     pub version: &'static str,
     pub lan_url: String,
     pub https_enabled: bool,
@@ -96,5 +99,6 @@ pub fn router(state: Arc<ApiState>) -> Router {
         )
         .route("/api/v1/covers/{isbn}", get(books::get_cover))
         .route("/api/{*rest}", axum::routing::any(errors::api_not_found))
-        .with_state(state)
+        .with_state(state.clone())
+        .layer(middleware::from_fn_with_state(state, flow::flow_middleware))
 }
