@@ -65,7 +65,7 @@ pub(crate) async fn serve(config: Config, home: &embed::RuntimeHome) -> anyhow::
     let web_port = firewall::web_port(&config, https_enabled);
     banner::log_firewall_outcome(firewall::ensure(&config, https_enabled));
     let state = build_state(&config, services, jobs, &tls, web_port);
-    let app = build_router(&config, state);
+    let app = build_router(&config, state)?;
     let tls_config = load_tls_config(&config, https_enabled).await?;
     let listeners = bind_listeners(&config, web_port)?;
     banner::print_banner(&banner::BannerContext {

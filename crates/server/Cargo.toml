@@ -16,6 +16,7 @@ elib-domain.workspace = true
 elib-infra.workspace = true
 elib-db.workspace = true
 elib-jobs.workspace = true
+elib-mcp.workspace = true
 elib-runtime.workspace = true
 elib-agents.workspace = true
 

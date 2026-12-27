@@ -813,14 +813,13 @@ name = "elib-mcp"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "clap",
+ "async-stream",
+ "axum",
  "reqwest",
- "serde",
  "serde_json",
  "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
+ "tower",
+ "uuid",
 ]
 
 [[package]]
@@ -855,6 +854,7 @@ dependencies = [
  "elib-domain",
  "elib-infra",
  "elib-jobs",
+ "elib-mcp",
  "elib-runtime",
  "fs2",
  "hyper",

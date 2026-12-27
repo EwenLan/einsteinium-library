@@ -28,6 +28,7 @@ elib-jobs = { path = "crates/jobs" }
 elib-runtime = { path = "crates/runtime" }
 elib-agents = { path = "crates/agents" }
 elib-api = { path = "crates/api" }
+elib-mcp = { path = "crates/mcp" }
 
 anyhow = "1"
 argon2 = "0.5.3"

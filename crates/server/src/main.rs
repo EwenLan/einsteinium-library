@@ -10,6 +10,7 @@ mod provider_guard;
 mod serve;
 mod setup;
 
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -150,16 +151,79 @@ fn build_runtime(config: &Config) -> anyhow::Result<tokio::runtime::Runtime> {
     Ok(runtime)
 }
 
-fn build_router(config: &Config, state: Arc<ApiState>) -> Router {
+fn build_router(config: &Config, state: Arc<ApiState>) -> anyhow::Result<Router> {
     let (mobile_service, admin_service) = static_services(config);
     let setup_router = build_setup_routes(config, state.clone());
-    elib_api::router(state)
+    let mcp_router = build_mcp_router(config)?;
+    let router = elib_api::router(state)
+        .merge(mcp_router)
         .merge(
             setup_router
                 .nest_service("/m", mobile_service)
                 .fallback_service(admin_service),
         )
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http());
+    Ok(router)
+}
+
+fn build_mcp_router(config: &Config) -> anyhow::Result<Router> {
+    let token = std::env::var("ELIB_MCP_TOKEN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .or_else(|| {
+            let value = config.mcp.token.trim().to_string();
+            (!value.is_empty()).then_some(value)
+        });
+    let Some(token) = token else {
+        tracing::warn!("未配置 ELIB_MCP_TOKEN / [mcp].token，/mcp 返回 503");
+        return Ok(elib_mcp::disabled_router());
+    };
+    let base_url = mcp_base_url(config);
+    let mut builder = reqwest::Client::builder()
+        .timeout(Duration::from_secs(90))
+        .user_agent("einsteinium-library-mcp-http/0.2");
+    let ca_path = config.mcp.ca_path.trim();
+    if !ca_path.is_empty() {
+        let pem = fs::read(ca_path).with_context(|| format!("读取 MCP CA 证书 {ca_path} 失败"))?;
+        let certificate = reqwest::Certificate::from_pem(&pem)
+            .with_context(|| format!("解析 MCP CA 证书 {ca_path} 失败"))?;
+        builder = builder.add_root_certificate(certificate);
+    } else {
+        builder = builder.danger_accept_invalid_certs(true);
+    }
+    let client = builder.build().context("创建 MCP HTTP 客户端失败")?;
+    tracing::info!(%base_url, "MCP HTTP 端点已挂载 /mcp");
+    Ok(elib_mcp::router(Arc::new(elib_mcp::McpServer::new(
+        client, base_url, token,
+    ))))
+}
+
+fn mcp_base_url(config: &Config) -> String {
+    let configured = config.mcp.base_url.trim();
+    if !configured.is_empty() {
+        return configured.trim_end_matches('/').to_string();
+    }
+    let scheme = if config.server.enable_https {
+        "https"
+    } else {
+        "http"
+    };
+    let port = if config.server.enable_https {
+        config.server.https_port
+    } else {
+        config.server.http_port
+    };
+    let bind = config.server.bind.as_str();
+    let host = match bind {
+        "0.0.0.0" => "127.0.0.1",
+        "::" => "::1",
+        other => other,
+    };
+    if host.contains(':') {
+        format!("{scheme}://[{host}]:{port}")
+    } else {
+        format!("{scheme}://{host}:{port}")
+    }
 }
 
 fn static_services(config: &Config) -> (ServeDir<ServeFile>, ServeDir<ServeFile>) {

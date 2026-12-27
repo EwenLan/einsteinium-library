@@ -5,17 +5,18 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
-[[bin]]
-name = "elib-mcp"
-path = "src/main.rs"
+[lib]
+name = "elib_mcp"
+path = "src/lib.rs"
 
 [dependencies]
 anyhow.workspace = true
-clap.workspace = true
+async-stream.workspace = true
+axum.workspace = true
 reqwest.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
-toml.workspace = true
-tracing.workspace = true
-tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tower.workspace = true

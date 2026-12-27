@@ -26,6 +26,12 @@ pub struct McpConfig {
     /// 本地 MCP 服务令牌；为空时读取 ELIB_MCP_TOKEN 环境变量。
     #[serde(default)]
     pub token: String,
+    /// 内置 MCP HTTP 客户端访问本服务的地址；为空时按当前监听配置推导。
+    #[serde(default)]
+    pub base_url: String,
+    /// 显式指定 CA 证书以校验自签 HTTPS；为空时对回环自签证书跳过校验。
+    #[serde(default)]
+    pub ca_path: String,
 }
 
 #[derive(Debug, Deserialize)]
