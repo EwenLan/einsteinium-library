@@ -1,5 +1,7 @@
 # 运行时演进方案：单程序、多模块、固定线程、多 Worker、Agent + FSM
 
+> **2026-12-28 更新**：MCP 已改为 `elib serve` 的 `/mcp` Streamable HTTP 端点，使用 HTTPS/Bearer，不再提供 stdio 或独立 `elib-mcp` 二进制。下文涉及“独立 MCP 进程 / stdio / elib mcp”的段落是历史设计记录，不再代表当前部署。
+
 > 状态：设计稿（2026-12-13）
 > 适用范围：Einsteinium Library 服务端运行时；不改变现有 HTTP API 的语义，只改变执行模型。
 > 关联：`AGENTS.md` 第 8/19 节，`DESIGN.md` 第 3/8 节，`TASKS.md` M11。

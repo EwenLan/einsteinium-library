@@ -159,7 +159,14 @@ IPv4 与 IPv6 地址都可以直接打开；如果所在网络没有 IPv6，就�
 
 ### MCP / Harness Skill
 
-独立的 `elib-mcp` stdio server 只暴露：
+MCP 通过 `elib serve` 的 HTTPS 端点提供：
+
+```text
+POST https://<host>:8443/mcp
+Authorization: Bearer <ELIB_MCP_TOKEN>
+```
+
+不再提供 stdio MCP 或独立的 `elib-mcp` 二进制。端点只暴露：
 
 - `search_books`
 - `get_book`
@@ -168,12 +175,7 @@ IPv4 与 IPv6 地址都可以直接打开；如果所在网络没有 IPv6，就�
 - `update_book`
 - `list_tags`
 
-**没有**账号管理、借出、归还、保留工具。Harness 通过 MCP 只能查询/采编/编辑书目。
-
-```bash
-cargo build -p elib-mcp
-# MCP client 配置见 mcp.example.json；Skill 见 skills/elib-catalog/SKILL.md
-```
+**没有**账号管理、借出、归还、保留工具。客户端配置见 `mcp.example.json`；Skill 见 `skills/elib-catalog/SKILL.md`。
 
 ## 已实现
 
@@ -190,7 +192,7 @@ cargo build -p elib-mcp
 | Excel 全量导出 | ✅ |
 | 登录页/顶栏手机端二维码 | ✅ |
 | 桌面 3 秒实时动态 | ✅ |
-| MCP stdio server + Harness SKILL | ✅ |
+| MCP HTTP `/mcp` + Harness SKILL | ✅ |
 | 副本/馆藏码/位置、续借、盘点、标签打印、批量导入、审计写入、OpenAPI | ⬜ |
 
 ## 目录
@@ -206,7 +208,7 @@ crates/
   infra/        Provider、封面抓取、Argon2
   api/          axum 路由、标签权限提取器、problem+json
   server/       配置、TLS、静态资源、CLI
-  mcp/          只读/采编/编辑的 stdio MCP server
+  mcp/          只读/采编/编辑的 MCP 工具库（由 server 挂载 /mcp）
 apps/
   mobile-web/   手机扫码采编/流通/查询
   admin-web/    桌面账号/采编/流通/导出/二维码
@@ -223,7 +225,7 @@ config.toml                    启动目录配置
 ## 验证
 
 ```bash
-cargo test --workspace        # 91 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
+cargo test --workspace        # 94 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
 pnpm typecheck                # 两个 app + 两个 package
 pnpm --filter @elib/shared test
 ```
@@ -238,7 +240,7 @@ pnpm --filter @elib/shared test
 - 在拿到 key 前，系统按 Google → Open Library → 豆瓣回退；目前实际以 Open Library/豆瓣为主。
 - 馆藏用书目计数表达多册，尚未建 `items` 副本/馆藏码/位置。
 - 实时刷新是 3 秒轮询，不是 SSE/WebSocket。
-- MCP 是本地 stdio 可信进程，不要暴露到网络；它没有账号/借还/保留工具。
+- MCP 是 `/mcp` HTTP 端点，必须使用 Bearer token；它没有账号/借还/保留工具。
 - 服务监听 `0.0.0.0` 仅为手机访问；只用于可信局域网，禁止映射到公网。
 - 证书、数据库、`node_modules`、`target` 均不提交；数据在 `data/`，证书在 `certs/`。
 

@@ -288,7 +288,8 @@
 | M11-05 | ExportAgent（首个 FSM） | 导出异步 202；可取消；SSE 进度；重启丢失可重提；文件校验 | M11-03/04 | L | DONE（单步 FSM） |
 | M11-06 | AcquisitionAgent | 采编 FSM；同 ISBN 资源锁；Provider 失败重试；兼容旧接口 | M11-05 | L | TODO |
 | M11-07 | Import/Maintenance Agent | 5 万行分批恢复；备份/清理；取消 | M11-06 | L | TODO |
-| M11-08 | 单二进制 `elib` + `elib mcp` | serve/mcp/admin 子命令；Harness 配置迁移；发布包一个可执行文件 | M11-02 | M | TODO |
+| M11-08 | 单二进制 `elib` + MCP HTTP | serve/admin 子命令；MCP 通过 `/mcp` HTTP 提供；不再有独立 mcp 二进制 | M11-02 | M | DOING（MCP 已并入 `/mcp`；`elib` 子命令合并仍待做） |
+| M11-23 | 移除 stdio MCP / 增加 HTTP 端点 | `/mcp` POST/GET/DELETE；Bearer token；JSON/SSE；工具边界保持；删除 `elib-mcp` bin/main | M11-08 | M | DONE（HTTPS 复用 8443；4 个 HTTP 单测通过） |
 | M11-09 | Immediate Agent 模式 | 借出/归还/保留注册为同一 Agent（ExecutionMode::Immediate）；复用 FSM/effect；不持久化 job；p95 不高于当前同步路径预算 | M11-04 | M | DONE（API 已走 AgentPlatform::execute_immediate） |
 | M11-10 | DbService actor 与事务句柄 | typed DbCommand/oneshot；单写 lane；读池；事务只在 effect/Command 内；生命周期 FSM；背压/取消 | M11-04 | L | DONE（DbActor + 闭包事务） |
 | M11-11 | Job 事件 SSE + MCP progress | 内存事件环形缓冲；SSE 心跳/终态；重启 404；MCP progress；工具最长 300s，超时返回 job_id 不自动取消；无轮询 | M11-03 | L | DOING（HTTP SSE/连接上限已通；MCP 长工具已有 progress；尚无 MCP Job 工具） |

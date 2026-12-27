@@ -662,7 +662,7 @@
 - **日期**：2026-12-09
 - **背景**：Harness 需要通过 MCP 查询和修改图书信息、执行采编，但不得管理账号或进行借还/保留。
 - **决策**：
-  - 新增 `elib-mcp` 独立 stdio JSON-RPC server，复用 app/infra/SQLite。
+  - 早期新增 `elib-mcp` 独立 stdio JSON-RPC server，复用 app/infra/SQLite；2026-12-28 已按 ADR-063 改为 `/mcp` HTTP 端点。
   - 只暴露 `search_books`、`get_book`、`create_book_from_isbn`、`add_book_copies`、`update_book`、`list_tags`。
   - 不实现账号/借还/保留工具；MCP 进程是本地可信进程，不暴露网络。
   - 提供 `skills/elib-catalog/SKILL.md` 与 `mcp.example.json`。
@@ -1044,3 +1044,20 @@
 - **代价**：过载时主动拒绝部分请求；需要校准 per-IP/per-user 限额；需要新增中间件、指标和测试；`flow.enabled=false` 可先观察再拒绝。
 - **待确认**：是否接受读接口快速 429/503、per-IP/per-user 默认值、可接受拒绝率、导出挂起 32/每用户 2、是否后续引入自适应限流。
 - **相关文档**：`docs/FLOW_CONTROL_DESIGN.md`、`docs/LOADTEST_MILLION.md`。
+
+
+## ADR-063 MCP 改为 HTTP 端点，移除 stdio 二进制
+
+- **状态**：Accepted
+- **日期**：2026-12-28
+- **背景**：MCP 原先由独立 `elib-mcp` 二进制通过 stdio 提供，再通过本地 HTTP 调用 `elib serve`；这要求额外启动/打包进程，且无法直接从远程或容器客户端调用。
+- **决策**：
+  - 删除 `crates/mcp` 的 `[[bin]]` 和 `main.rs`，仅保留库；
+  - 在 `elib serve` 上挂载 `POST/GET/DELETE /mcp`；
+  - 使用 Streamable HTTP：POST 返回 JSON-RPC JSON；`tools/call` 可按 `Accept: text/event-stream` 返回 SSE progress + final response；GET 返回 405，DELETE 返回 204；
+  - 使用 `Authorization: Bearer <ELIB_MCP_TOKEN>`；没有令牌时 `/mcp` 返回 503；
+  - 工具仍是原有 6 个书目工具，不暴露账号/借还/保留；
+  - HTTPS 直接复用 8443 监听器；客户端配置使用 `https://<host>:8443/mcp`；
+  - 服务端内部 MCP 工具调用通过本机 HTTP API，不直接打开 SQLite。
+- **后果**：部署/打包少一个二进制；MCP 可远程使用；必须保护 service token，端点暴露面从本机变为局域网；需要 `Mcp-Session-Id` 响应头（当前无状态实现，不强制会话校验）。
+- **被否方案**：保留 stdio 作为兼容层（与“移除 stdio”要求冲突）；另起独立 HTTP MCP 进程（重复部署和证书管理）。

@@ -33,13 +33,13 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 
 ## 4. 当前状态（2026-12-13）
 
-- 已落地**可运行的标签权限馆藏管理系统**：Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP stdio server；`pnpm start` 可启动。
+- 已落地**可运行的标签权限馆藏管理系统**：Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP HTTP 端点；`pnpm start` 可启动。
 - 已实现：Cargo workspace（domain/app/infra/db/jobs/runtime/agents/api/server/mcp）、启动目录 `config.toml`、Provider 链、SQLite 迁移、ISBN 校验（含附加码/附加二维码过滤）、书目查询/录入、Argon2id、会话/CSRF、**多权限标签**（admin/librarian/book_manager/reader 可组合，admin 仅账号管理）、账号创建/编辑/重置密码/软删除/标签编辑、馆藏计数、扫码采编、重复 ISBN 确认、增/减馆藏二次确认、下架、借出/归还/保留/释放、书目类型标签与按标签搜索、图书馆员编辑书目元数据、Excel 全量导出、桌面 3 秒实时动态、登录页/顶栏手机端二维码、MCP 书目工具 + Harness SKILL、HTTPS 自签 CA。
 - **尚未实现**：副本/馆藏码/位置（目前用书目计数表达多册）、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、书目/流通列表仍为 3 秒轮询（导出 Job 已用 SSE）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
 - **容量测试（2026-12-18）**：测试库已扩到 100 万册；Go `-ramp` read 在 16～4096 并发 0 错误，8192 并发出现 5s 客户端超时；写入/导入/导出未在百万册上验收，仍按 M10-01 跟踪。
-- **流控（2026-12-18）**：Phase 1/2/3 已实施：并发/速率、登录/MCP/SSE/导出挂起、Provider 熔断、自适应读预算（默认关闭）；91 个 Rust 测试；DB acquire timeout 等见 TASKS M11-22。
+- **流控（2026-12-18）**：Phase 1/2/3 已实施：并发/速率、登录/MCP/SSE/导出挂起、Provider 熔断、自适应读预算（默认关闭）；94 个 Rust 测试；DB acquire timeout 等见 TASKS M11-22。
 - **数据库边界**：所有 SQLite 打开、迁移、连接池与 SQL 仓库都在 `elib-db`；`elib-server`/`elib-mcp`/`elib-api`/`elib-infra` 不再直接依赖 `sqlx` 或创建 `SqlitePool`。
-- **运行时演进方向**：单程序 `elib`（serve/mcp/admin）、固定线程与 Worker、内存 JobScheduler、Immediate/Durable Agent + FSM；设计见 `docs/RUNTIME_ARCHITECTURE.md` 与 `docs/AGENT_PLATFORM_DESIGN.md`；当前已有内存 Agent 平台与异步导出 Job/SSE；借还保留已接入 Immediate Agent（统一 AgentPlatform）、SQLite 同事务命令幂等与 Immediate 闸门；启动持有 `data/elib.lock`；MCP 已改为 `elib serve` 本地 HTTP 客户端（Bearer 服务令牌），完整迁移按 `TASKS.md` M11 执行。
+- **运行时演进方向**：单程序 `elib`（serve/mcp/admin）、固定线程与 Worker、内存 JobScheduler、Immediate/Durable Agent + FSM；设计见 `docs/RUNTIME_ARCHITECTURE.md` 与 `docs/AGENT_PLATFORM_DESIGN.md`；当前已有内存 Agent 平台与异步导出 Job/SSE；借还保留已接入 Immediate Agent（统一 AgentPlatform）、SQLite 同事务命令幂等与 Immediate 闸门；启动持有 `data/elib.lock`；MCP 现已由 `elib serve` 的 `/mcp` HTTPS/HTTP 端点提供（Bearer 服务令牌）；不再提供 stdio 或独立 `elib-mcp` 二进制。
 - 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（Windows 发行打包）、`pnpm package:unix`（macOS/Linux 发行打包）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`；Go 压测套件见 `tools/loadtest`。其余命令是目标契约，随 M1+ 落地。
 - 严禁在 README、HANDOFF 或提交信息中把未实现功能描述为已可用。
 
@@ -82,7 +82,7 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 | 包管理 | pnpm ≥ 9，Node ≥ 22 | lockfile 必须提交 |
 | 扫码 | `@zxing/browser` + `@zxing/library` | ISBN 扫描器只接受 EAN-13（不识别书旁 QR） |
 | 导出 | rust_xlsxwriter（服务端） | Excel 全量馆藏；仅 librarian/book_manager 标签 |
-| MCP | `elib-mcp` stdio JSON-RPC | 只暴露书目查询/采编/编辑/增藏；无账号/借还/保留 |
+| MCP | `elib serve` 的 `/mcp` Streamable HTTP | 只暴露书目查询/采编/编辑/增藏；无账号/借还/保留；Bearer service token |
 | 日志 | tracing + tracing-subscriber | JSON 输出，请求 ID |
 
 版本以 lockfile 为准。升级主版本必须单独提交，并附回归说明。
@@ -111,8 +111,8 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 | 生成发行版（macOS/Linux，单文件可执行程序 + zip） | `pnpm package:unix`（等价 `bash scripts/publish.sh`；前端 + 测试 + release 编译 + 打包 + 自检） |
 | 备份数据库 | `./scripts/backup.sh` |
 | 生产构建 | `pnpm build` |
-| 编译 MCP | `cargo build -p elib-mcp` |
-| 运行 MCP | `ELIB_MCP_TOKEN=<token> target/debug/elib-mcp --config config.toml` |
+| 编译 MCP 库 | `cargo check -p elib-mcp`（无独立二进制） |
+| 运行 MCP | `POST https://<host>:8443/mcp` + `Authorization: Bearer <ELIB_MCP_TOKEN>` |
 
 默认端口：后端只监听**一个**端口——HTTPS 时 `8443`（管理端 `/`、手机端 `/m/`、证书页 `/setup`、API 同源），关闭 HTTPS 时 `8787`；管理端 dev `5173`；手机端 dev `5174`。开发时 Vite 代理 `/api` 到 `8787`。
 

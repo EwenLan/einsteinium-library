@@ -1,5 +1,7 @@
 # 统一异步 Agent 平台详细设计
 
+> **2026-12-28 更新**：MCP 已并入 `elib serve` 的 `/mcp` HTTPS 端点；不再有独立 stdio `elib-mcp` 进程。下文第 16 节中的独立进程描述为历史设计。
+
 > 状态：设计稿（2026-12-13）
 > 关联：`docs/RUNTIME_ARCHITECTURE.md`、`ADR-055`、`TASKS.md` M11
 > 核心约束：**统一平台调度，不允许业务模块各自建线程、队列或 Worker。**

@@ -1064,7 +1064,7 @@ y = margin_top + row * (label_h + gap_y)
 
 ### 10.6 MCP / Harness Skill（已实现）
 
-独立二进制 `elib-mcp` 通过 stdio JSON-RPC 提供 MCP 工具。它直接复用 app/infra，不启动 HTTP：
+`elib serve` 通过 `/mcp` 的 MCP Streamable HTTP 端点提供工具（HTTPS 复用现有 8443 监听器）；不再提供 stdio 二进制：
 
 - `search_books`: query/tag/limit
 - `get_book`: id/isbn
@@ -1073,7 +1073,7 @@ y = margin_top + row * (label_h + gap_y)
 - `update_book`: 题名/副题名/作者/出版社/年份/页数/价格/简介/类型标签
 - `list_tags`
 
-工具集中**没有**账号管理、借出、归还、保留/释放。Skill 文件在 `skills/elib-catalog/SKILL.md`，MCP 注册示例在 `mcp.example.json`。MCP 进程是本地可信进程，stdin/stdout 不暴露到网络。
+工具集中**没有**账号管理、借出、归还、保留/释放。Skill 文件在 `skills/elib-catalog/SKILL.md`，MCP 注册示例在 `mcp.example.json`。端点必须使用 Bearer service token；生产环境使用 HTTPS。
 
 ## 11. 前端架构
 

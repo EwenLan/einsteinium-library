@@ -5,8 +5,8 @@ description: Query and maintain Einsteinium Library catalog records through the 
 
 # Einsteinium Library Catalog Skill
 
-This skill talks to the `elib-mcp` stdio MCP server. The server is intentionally
-limited to catalog work.
+This skill talks to the `elib-catalog` MCP HTTP endpoint on `elib serve`. The
+server is intentionally limited to catalog work.
 
 ## Allowed operations
 
@@ -30,29 +30,24 @@ with an MCP service identity. Use the desktop UI with the appropriate tag.
 
 ## MCP server
 
-Register a stdio MCP server in Harness (or any MCP client) with:
+Register an HTTP MCP server in Harness (or any MCP client) with:
 
 ```json
 {
   "mcpServers": {
     "elib-catalog": {
-      "command": "cargo",
-      "args": ["run", "--quiet", "-p", "elib-mcp", "--", "--config", "config.toml"],
-      "cwd": "/Users/ewenlan/Projects/einsteinium-library"
+      "type": "http",
+      "url": "https://<host>:8443/mcp",
+      "headers": {
+        "Authorization": "Bearer <ELIB_MCP_TOKEN>"
+      }
     }
   }
 }
 ```
 
-Build once for lower startup latency:
-
-```bash
-cargo build -p elib-mcp
-# then command: target/debug/elib-mcp, args: ["--config","config.toml"]
-```
-
-The server reads `config.toml`, opens the same SQLite database, and runs the
-same migrations. It never starts an HTTP listener.
+The server is part of `elib serve`; it uses the existing HTTPS listener on
+8443 and the existing service token. No stdio binary is started.
 
 ## Tool workflow
 
@@ -71,5 +66,5 @@ same migrations. It never starts an HTTP listener.
 - Counts are maintained by SQLite triggers. Do not write count columns directly.
 - `BOOK_NOT_AVAILABLE`/loan operations are outside this server.
 - Prefer tags already in `list_tags` to keep search facets clean.
-- The MCP server is a trusted local process; do not expose its stdio transport
-  over the network.
+- The endpoint is protected by a Bearer service token; use HTTPS and keep the
+  token off untrusted devices. Do not expose it without a token.

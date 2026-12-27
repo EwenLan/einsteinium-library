@@ -2,7 +2,7 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-18 06:15（Asia/Shanghai）
+> 最后更新：2026-12-28 02:00（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
@@ -428,6 +428,16 @@
 - 100 万册 64 并发 18,560 请求 0 错误 p95 41.64ms；128 并发 27,121 个 429，health/ready 0 错误；
 - 91 个 Rust 测试通过，clippy 通过；报告流控结果在 `docs/loadtest/flow-phase2/`；
 - 尚未实施：DB acquire timeout、ImmediateGate 指标、导出产物 TTL、访问日志。
+
+### 2.55 第五十五段：MCP 改为 HTTPS HTTP 端点（2026-12-28）
+
+- 删除 `crates/mcp/src/main.rs` 和 `[[bin]]`，`elib-mcp` 仅作为库；
+- `elib serve` 挂载 `POST/GET/DELETE /mcp`，读取 `ELIB_MCP_TOKEN`/`[mcp].token`，Bearer 鉴权；
+- `POST /mcp` 支持 JSON-RPC JSON 与 `Accept: text/event-stream` 的 progress SSE；`initialize` 返回 `Mcp-Session-Id`；无 token 返回 503；
+- HTTPS 复用 8443 证书；服务端内部工具调用走本机 API，不直接打开 SQLite；
+- 远程已验证 `https://192.168.1.25:8443/mcp` 的 initialize、tools/list、tools/call list_tags、SSE、401；stdio 二进制已删除；
+- 94 个 Rust 测试通过，clippy 通过；
+- 注意：未提交的本地 `config.toml` 改动不是本工作的一部分，也不要提交其中的本地 API key。
 
 ## 3. 需求结论（已确认）
 
