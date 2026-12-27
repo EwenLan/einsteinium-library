@@ -2,11 +2,11 @@
 
 > 用途：让下一次会话（可能是新的 Agent 或人类开发者）在 5 分钟内恢复上下文。
 > 规则：每次会话结束**追加**一条日志；不要删除历史；「当前状态」小节可更新。
-> 最后更新：2026-12-28 02:00（Asia/Shanghai）
+> 最后更新：2026-12-28 03:30（Asia/Shanghai）
 
 ## 1. 当前状态一句话
 
-**多标签权限馆藏管理已可运行**：一个账号可组合 admin/librarian/book_manager/reader 标签，权限取并集；admin 仅账号管理，librarian 采编/编辑/导出，book_manager 借还/保留/导出，reader 只查询。书目有类型标签、四项馆藏计数、可编辑元数据；桌面 3 秒实时动态、Excel 导出、登录页二维码；独立 `elib-mcp` 仅暴露书目工具。副本/馆藏码/位置、盘点、批量导入、审计写入仍未实现。
+**多标签权限馆藏管理已可运行**：一个账号可组合 admin/librarian/book_manager/reader 标签，权限取并集；admin 仅账号管理，librarian 采编/编辑/导出，book_manager 借还/保留/导出，reader 只查询。书目有类型标签、四项馆藏计数、可编辑元数据；桌面 3 秒实时动态、Excel 导出、登录页二维码；MCP 通过 `/mcp` HTTP 提供。馆藏册 `items`、用户编码 `PT-`、无编码 ISBN 借还已实现；馆藏码绑定/二维码标签、位置、盘点、批量导入、审计写入仍未实现。
 
 ## 2. 本会话做了什么
 
@@ -438,6 +438,17 @@
 - 远程已验证 `https://192.168.1.25:8443/mcp` 的 initialize、tools/list、tools/call list_tags、SSE、401；stdio 二进制已删除；
 - 94 个 Rust 测试通过，clippy 通过；
 - 注意：未提交的本地 `config.toml` 改动不是本工作的一部分，也不要提交其中的本地 API key。
+
+### 2.56 第五十六段：馆藏册/用户编码与无编码借还（2026-12-28）
+
+- 采用 ADR-064：28 字符字母表，`CP-XXXXXXXX-CC` 馆藏册码、`PT-XXXXXXXX-CC` 用户码；CSPRNG 随机主体 + MOD 97-10；
+- 新增 `items` 表；新增书目、增加馆藏时逐册生成 `items`（`item_code` 为空，待绑定）；`loans.item_id` 关联具体册；`users.user_code` 创建账号时生成；
+- 无编码借阅：`POST /api/v1/loans/uncoded`；同一读者同一题名只能持有一册无编码，DB 唯一/事务约束；
+- 无编码归还：`POST /api/v1/loans/uncoded/return`；按读者+题名只返回到期日最早的一条 active 借阅；
+- 管理端新增 ISBN+读者名流通卡片和确认弹窗；手机端借出/归还无编码确认；管理员用户表显示用户编码；
+- 本版本不兼容旧数据库，旧库需删除 `data/elib.db` 重建；不做 `items` 回填；
+- 99 个 Rust 测试通过，clippy 通过；pnpm 两个前端 typecheck/build 通过；本地 API E2E 验证新增书目生成空编码馆藏、借阅、重复限制、归还；
+- 下一步：馆藏码绑定/二维码标签、`items` 列表与位置、借阅人档案。
 
 ## 3. 需求结论（已确认）
 

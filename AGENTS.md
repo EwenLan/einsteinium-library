@@ -1,7 +1,7 @@
 # AGENTS.md — 工程契约与 Agent 协作指南
 
 > 本仓库可能长期由 AI Agent 迭代开发。本文件是**硬性工程契约**：定义技术栈、分层、命令、测试、安全与文档纪律。
-> 版本：0.12 · 更新：2026-12-13 · 状态：**标签权限 + 馆藏计数 + 扫码采编/编辑 + 借还/保留 + 导出/QR/MCP 可运行，v1 完整业务未实现**
+> 版本：0.13 · 更新：2026-12-28 · 状态：**馆藏册/用户编码 + 无编码借还 + 标签权限 + 借还/保留 + 导出/MCP 可运行，v1 完整业务未实现**
 
 ## 1. 指令优先级
 
@@ -31,13 +31,13 @@ Einsteinium Library：面向小型工作室、约 5 万册藏书的自托管借�
 
 如果 `HANDOFF.md` 的「当前状态」与本文件冲突，先修正文档再写代码。
 
-## 4. 当前状态（2026-12-13）
+## 4. 当前状态（2026-12-28）
 
-- 已落地**可运行的标签权限馆藏管理系统**：Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP HTTP 端点；`pnpm start` 可启动。
+- 已落地**可运行的标签权限馆藏管理系统**：馆藏册 `items`（馆藏码待绑定）、用户编码 `PT-`、无编码借还；Rust 服务 + SQLite（metadata_cache / books / user_tags / book_tags / sessions / loans / reservations）+ 手机扫码采编/流通/查询 + 管理端 + MCP HTTP 端点；`pnpm start` 可启动。
 - 已实现：Cargo workspace（domain/app/infra/db/jobs/runtime/agents/api/server/mcp）、启动目录 `config.toml`、Provider 链、SQLite 迁移、ISBN 校验（含附加码/附加二维码过滤）、书目查询/录入、Argon2id、会话/CSRF、**多权限标签**（admin/librarian/book_manager/reader 可组合，admin 仅账号管理）、账号创建/编辑/重置密码/软删除/标签编辑、馆藏计数、扫码采编、重复 ISBN 确认、增/减馆藏二次确认、下架、借出/归还/保留/释放、书目类型标签与按标签搜索、图书馆员编辑书目元数据、Excel 全量导出、桌面 3 秒实时动态、登录页/顶栏手机端二维码、MCP 书目工具 + Harness SKILL、HTTPS 自签 CA。
-- **尚未实现**：副本/馆藏码/位置（目前用书目计数表达多册）、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、书目/流通列表仍为 3 秒轮询（导出 Job 已用 SSE）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
+- **尚未实现**：馆藏码绑定/二维码标签/位置、借阅人档案、批量借还/续借、盘点/标签打印/批量导入、审计日志写入、书目/流通列表仍为 3 秒轮询（导出 Job 已用 SSE）、OpenAPI、seed、CI、`gen:api`/`check:api`/`backup`。
 - **容量测试（2026-12-18）**：测试库已扩到 100 万册；Go `-ramp` read 在 16～4096 并发 0 错误，8192 并发出现 5s 客户端超时；写入/导入/导出未在百万册上验收，仍按 M10-01 跟踪。
-- **流控（2026-12-18）**：Phase 1/2/3 已实施：并发/速率、登录/MCP/SSE/导出挂起、Provider 熔断、自适应读预算（默认关闭）；94 个 Rust 测试；DB acquire timeout 等见 TASKS M11-22。
+- **流控（2026-12-18）**：Phase 1/2/3 已实施：并发/速率、登录/MCP/SSE/导出挂起、Provider 熔断、自适应读预算（默认关闭）；99 个 Rust 测试；DB acquire timeout 等见 TASKS M11-22。
 - **数据库边界**：所有 SQLite 打开、迁移、连接池与 SQL 仓库都在 `elib-db`；`elib-server`/`elib-mcp`/`elib-api`/`elib-infra` 不再直接依赖 `sqlx` 或创建 `SqlitePool`。
 - **运行时演进方向**：单程序 `elib`（serve/mcp/admin）、固定线程与 Worker、内存 JobScheduler、Immediate/Durable Agent + FSM；设计见 `docs/RUNTIME_ARCHITECTURE.md` 与 `docs/AGENT_PLATFORM_DESIGN.md`；当前已有内存 Agent 平台与异步导出 Job/SSE；借还保留已接入 Immediate Agent（统一 AgentPlatform）、SQLite 同事务命令幂等与 Immediate 闸门；启动持有 `data/elib.lock`；MCP 现已由 `elib serve` 的 `/mcp` HTTPS/HTTP 端点提供（Bearer 服务令牌）；不再提供 stdio 或独立 `elib-mcp` 二进制。
 - 当前可用命令：`pnpm install`、`pnpm typecheck`、`pnpm build:web`、`pnpm start`、`pnpm cert`（macOS/Linux）、`pnpm cert:win`（Windows）、`pnpm package`（Windows 发行打包）、`pnpm package:unix`（macOS/Linux 发行打包）、`cargo test --workspace`、`cargo run -p elib-server -- admin create ...`、`admin reset-password ...`；Go 压测套件见 `tools/loadtest`。其余命令是目标契约，随 M1+ 落地。
@@ -157,7 +157,7 @@ elib-tools ──> 任意（仅工具）
 - 馆藏计数不变量：`total_copies = available_copies + borrowed_copies + reserved_copies`，任何操作不得为负；借出/归还/保留/释放由 SQLite 触发器维护，禁止直接改计数绕过。
 - 权限是标签并集：`user_tags` 多行；`admin` 标签只授予账号管理，`librarian` 采编/编辑/导出/查询，`book_manager` 借还/保留/导出/查询，`reader` 只查询。不得用前端隐藏代替服务端校验。
 - 书目类型标签存 `book_tags`，编辑与搜索都必须走规范化/参数绑定。
-- 主键统一 UUIDv7（TEXT，36 字符）；馆藏码是独立的业务序号，由服务端生成，**永不复用**。
+- 主键统一 UUIDv7（TEXT，36 字符）；馆藏册/用户编码使用 `CP-`/`PT-` 随机主体 + 校验位的独立业务码，由服务端生成，**永不复用**；馆藏码当前可为空，绑定前不可生成二维码标签。
 - 时间统一存 UTC RFC 3339；业务日按 `Asia/Shanghai` 解释（到期日 = 当地 23:59:59）。界面统一按 `Asia/Shanghai` 显示（不随设备时区变化），避免手机与电脑时区不一致造成误读。
 - 金额统一整数分（`*_cents`），禁止浮点。
 - ISBN 入库前必须规范化与校验；`isbn13` 唯一（允许 NULL）。

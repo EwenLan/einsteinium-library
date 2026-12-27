@@ -311,7 +311,8 @@ CREATE TABLE locations (
 CREATE TABLE items (
   id            TEXT PRIMARY KEY,
   book_id       TEXT NOT NULL REFERENCES books(id),
-  code          TEXT NOT NULL UNIQUE,        -- EIN-00000001-95
+  item_code     TEXT,                        -- CP-XXXXXXXX-CC，当前待绑定
+
   accession_no  TEXT,
   location_code TEXT NOT NULL REFERENCES locations(code),
   status        TEXT NOT NULL DEFAULT 'available'
@@ -547,12 +548,14 @@ CREATE TABLE books (
 - `sessions`：`id`、`user_id`、`token_hash`（SHA-256）、`csrf_token`、`created_at`、`last_seen_at`、`expires_at`。
 - `books` 增加馆藏计数：`status`（active/withdrawn）、`total_copies`、`borrowed_copies`、`available_copies`、`reserved_copies`、`updated_at`；不变量为 `total = available + borrowed + reserved`。
 - `book_tags`：`book_id` + `tag`，类型标签（数学/科幻/冒险等），支持按标签筛选。
-- `loans`：`id`、`book_id`、`borrower_name`、`borrowed_at`、`due_at`（30 天）、`returned_at`、`status`、`operator_id`、`return_operator_id`。同一书目可有**多条 active 借阅**（对应多册）。
+- `items`（新增）：`id`、`book_id`、`item_code`（当前为空，待标签绑定）、`status`（available/borrowed/withdrawn）、时间戳；每册一条。
+- `users` 新增 `user_code`（`PT-XXXXXXXX-CC`，创建账号时生成）。
+- `loans`：`id`、`book_id`、`item_id`（关联具体馆藏）、`borrower_name`、`borrowed_at`、`due_at`（30 天）、`returned_at`、`status`、`operator_id`、`return_operator_id`。同一书目可有多条 active 借阅，但每条指向不同馆藏册。
 - `reservations`：`id`、`book_id`、`holder_name`、`reserved_at`、`released_at`、`status`（active/released）、操作者、时间戳；同一书目可有多条 active 保留。
 - 触发器维护计数：借出/归还、保留/释放自动调整 `books` 的四个计数，并在计数为负或总和不符时 `ABORT`；并发下不会出现负可借数。
 - `audit_logs`：表已建，但尚未写入事件（v1 目标）。
 
-与目标 schema 的差异：没有 `items` 副本/馆藏码/位置；借阅和保留直接指向 `books`，以计数表达多册；借阅人/保留人暂存文本姓名，尚未建 `borrowers` 表；没有 `must_change_password`。
+当前实现已有 `items` 副本与 `loans.item_id`；`item_code` 待标签绑定，位置、盘点、借阅人档案、`must_change_password` 等仍未实现。本版本不兼容旧数据库。
 
 ## 7. 权限模型（标签并集）
 
@@ -674,7 +677,7 @@ sequenceDiagram
 
 ### 8.5 借出（含批量）
 
-> **当前已实现多册计数借阅**：`POST /loans {book_id, borrower_name}`，借期 30 天；同一书目可有 `available_copies` 条 active 借阅，借出/归还由触发器增减计数。尚未使用 `borrowers`/`items`，也没有批量/续借；下面的批量流程是 v1 目标。
+> **当前已实现馆藏册借阅**：`POST /loans {book_id, borrower_name}` 选一册可借 `items`，借期 30 天；`books` 计数仍由触发器维护；无编码 ISBN 流程使用 `/loans/uncoded` 与 `/loans/uncoded/return`。尚未实现借阅人档案、批量/续借；下面的批量流程是 v1 目标。
 
 
 
@@ -764,31 +767,21 @@ normalize(raw):
 - 归一化后的 13 位作为唯一键；ISBN-10 仅作展示/搜索别名。
 - 批量导入时同一文件内按 `isbn13` 去重；重复行数计入报告。
 
-### 9.2 馆藏码与二维码
+### 9.2 馆藏码、用户码与二维码
 
-**格式**
+当前实现采用 ADR-064：
 
-- 序号：8 位十进制，从 `00000001` 开始，只增不复用。
-- 校验：ISO 7064 MOD 97-10。设序号数值为 `n`，`check = 98 - ((n * 100) mod 97)`，两位十进制（02–98）。
-- 馆藏码文本：`EIN-` + 8 位序号 + `-` + 2 位校验，如 `EIN-00000001-95`。
-- 二维码 payload：`ELIB1:I:` + 8 位序号 + 2 位校验，如 `ELIB1:I:0000000195`。
-- 校验算法：取 10 位数字整体 `v`，要求 `v mod 97 == 1`。
+- 随机主体 8 位，字符表 `0123456789ACDEFHJKMNPQRTVWXY`；2 位 MOD 97-10 校验。
+- 馆藏册：`CP-XXXXXXXX-CC`；用户：`PT-XXXXXXXX-CC`。
+- 馆藏码当前允许为空，生成馆藏册记录时由数据库自动生成 UUIDv7 id，待标签绑定；用户码在创建账号时生成。
+- 不使用顺序号、ISBN 哈希或时间戳；随机源为操作系统 CSPRNG。
+- 二维码 `ELIB2`（含独立随机 token）尚未启用；二维码标签制作后使用。
 
 **为什么不用 ISBN 当馆藏码**：同一 ISBN 有多册，必须区分；且 ISBN 可能重复/缺失。
 
-**为什么加校验位**：手工输入与廉价扫码枪误读可被拦截，避免把 A 册借到 B 册。
+**版本化**：未来二维码格式使用 `ELIB2`，旧 `ELIB1` 不用于新标签；馆藏码/用户码前缀 CP/PT 固定，扩展时使用新前缀版本。
 
-**解析优先级**（服务端 `resolve_code`）：
-
-1. 去空白、转大写；
-2. 匹配 `^ELIB1:I:(\d{10})$` → 馆藏码，校验 MOD 97；
-3. 纯 13 位且 978/979 开头 → ISBN；
-4. 去掉 `EIN-` 与分隔符后为 10 位 → 馆藏码；
-5. 其余 → `ITEM_CODE_INVALID`。
-
-**版本化**：payload 前缀含 `ELIB1`；未来格式变更使用 `ELIB2`，解析器同时兼容旧版，旧标签不失效。
-
-**预留**：`ELIB1:B:` 借阅人卡、`ELIB1:L:` 位置码，v1 不生成。
+**当前借还**：`POST /api/v1/loans/uncoded` 按 ISBN 借一册无编码馆藏；`POST /api/v1/loans/uncoded/return` 按读者+ISBN 只归还到期日最早的一册；均需前端确认。
 
 ### 9.3 搜索与排序
 
@@ -1039,7 +1032,7 @@ y = margin_top + row * (label_h + gap_y)
   "kind": "item",
   "item": {
     "id": "0193...",
-    "code": "EIN-00000001-95",
+    "item_code": "CP-7K3M9Q2X-96",
     "status": "available",
     "location": {"code": "A-01", "name": "书架 A-01"},
     "book": {"id": "0193...", "title": "…", "authors": "…", "isbn13": "978…"}
@@ -1056,8 +1049,7 @@ y = margin_top + row * (label_h + gap_y)
   "title": "馆藏当前不可借",
   "status": 409,
   "code": "ITEM_NOT_AVAILABLE",
-  "detail": "EIN-00000001-95 当前状态为 on_loan",
-  "item_code": "EIN-00000001-95",
+  "detail": "CP-7K3M9Q2X-96 当前状态为 borrowed",
   "request_id": "…"
 }
 ```

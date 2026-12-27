@@ -2,7 +2,7 @@
 
 面向小型工作室的自托管图书馆借阅管理系统，目标规模约 5 万册。Rust 后端在管理员 Mac 上单机运行，React + Ant Design 提供桌面管理端，手机浏览器通过局域网扫码完成采编、查询与借还；数据存 SQLite。
 
-> **当前状态（2026-12-13）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路；新增**内存 Agent 平台 + 异步导出 Job + SSE 状态推送**；借出/归还/保留/释放已包装成 **Immediate Agent**，并加 **SQLite 同事务命令幂等**；启动时持有 `data/elib.lock` 单实例锁，Immediate 写有并发闸门；tokio worker/blocking 线程数与 Excel blocking 池均按配置固定；MCP 已改为 `elib serve` 本地 HTTP 客户端（Bearer 服务令牌），采编/增藏工具支持 MCP progress notification；Job 完成记录有 LRU，SSE 有连接上限，启动时清理过期幂等记录；提供 `scripts/systemd/elib.service`；新增 `/api/v1/ready` 与 `/api/v1/metrics`，SSE 支持最近事件重放；所有写 Repository 已经 DbActor 单写事务。`items` 副本/馆藏码/位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
+> **当前状态（2026-12-28）**：已打通 **标签权限 → 书目采编/类型标签 → 馆藏计数 → 借出/归还/保留 → Excel 导出 → 桌面实时提醒 → MCP 采编** 的纵向链路；新增**内存 Agent 平台 + 异步导出 Job + SSE 状态推送**；借出/归还/保留/释放已包装成 **Immediate Agent**，并加 **SQLite 同事务命令幂等**；启动时持有 `data/elib.lock` 单实例锁，Immediate 写有并发闸门；tokio worker/blocking 线程数与 Excel blocking 池均按配置固定；MCP 已改为 `elib serve` 的 `/mcp` HTTPS 端点（Bearer 服务令牌），采编/增藏工具支持 MCP progress notification；Job 完成记录有 LRU，SSE 有连接上限，启动时清理过期幂等记录；提供 `scripts/systemd/elib.service`；新增 `/api/v1/ready` 与 `/api/v1/metrics`，SSE 支持最近事件重放；所有写 Repository 已经 DbActor 单写事务。馆藏册 `items`、用户编码 `PT-` 与无编码借还已实现；馆藏码 `CP-` 待标签绑定，位置、盘点、标签打印、批量导入、审计与完整 OpenAPI 尚未实现，见 [TASKS.md](TASKS.md)。
 
 ## 快速开始
 
@@ -188,12 +188,13 @@ Authorization: Bearer <ELIB_MCP_TOKEN>
 | 多权限标签 + 服务端 403 | ✅ |
 | 账号管理（多标签创建/编辑/重置密码/软删除） | ✅ |
 | 馆藏计数 + 触发器；借还/保留/释放 | ✅ |
+| 馆藏册 `items`（编码待绑定）+ 用户编码 `PT-` + 无编码借还 | ✅ |
 | 书目类型标签、标签搜索、图书馆员编辑书目 | ✅ |
 | Excel 全量导出 | ✅ |
 | 登录页/顶栏手机端二维码 | ✅ |
 | 桌面 3 秒实时动态 | ✅ |
 | MCP HTTP `/mcp` + Harness SKILL | ✅ |
-| 副本/馆藏码/位置、续借、盘点、标签打印、批量导入、审计写入、OpenAPI | ⬜ |
+| 馆藏码绑定/二维码 token/位置、续借、盘点、标签打印、批量导入、审计写入、OpenAPI | ⬜ |
 
 ## 目录
 
@@ -225,7 +226,7 @@ config.toml                    启动目录配置
 ## 验证
 
 ```bash
-cargo test --workspace        # 94 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
+cargo test --workspace        # 99 个测试：ISBN/附加码、缓存、Provider、Argon2、标签权限、计数、证书、MCP 工具边界
 pnpm typecheck                # 两个 app + 两个 package
 pnpm --filter @elib/shared test
 ```
@@ -238,7 +239,8 @@ pnpm --filter @elib/shared test
 - **Google Books 当前 429 的原因**：代理能正常访问 Google（`google.com` 200），但 `books.googleapis.com` 返回 `RESOURCE_EXHAUSTED`/429，响应明确写着 `Quota exceeded ... 'Queries per day' ... consumer 'project_number:624717413613'`，且 `quota_limit_value: "0"`。代码和配置中没有 API key；匿名/无项目配额的请求会落到一个默认项目上，无法使用 Books API 配额。直连 Google 在当前网络会超时，所以代理本身不是根因。
 - **解决方式**：在 Google Cloud 创建项目 → 启用 Books API → 创建 API key（限制到 Books API）→ 配置 `[metadata].google_api_key`，或设置环境变量 `GOOGLE_BOOKS_API_KEY`。Books API 默认配额有限，5 万册全量补全仍需配额评估/批量策略。
 - 在拿到 key 前，系统按 Google → Open Library → 豆瓣回退；目前实际以 Open Library/豆瓣为主。
-- 馆藏用书目计数表达多册，尚未建 `items` 副本/馆藏码/位置。
+- 馆藏按册记录在 `items`；当前新册的 `item_code` 为空，待制作二维码标签后绑定；用户账号创建时生成 `PT-XXXXXXXX-CC` 编码。
+- 本版本不兼容旧数据库：旧库没有馆藏册与用户编码，需删除 `data/elib.db` 后重建。
 - 实时刷新是 3 秒轮询，不是 SSE/WebSocket。
 - MCP 是 `/mcp` HTTP 端点，必须使用 Bearer token；它没有账号/借还/保留工具。
 - 服务监听 `0.0.0.0` 仅为手机访问；只用于可信局域网，禁止映射到公网。
