@@ -169,11 +169,9 @@ async fn build_services(
         book_repository.clone(),
         Arc::new(SystemClock),
     ));
-    let loans = Arc::new(LoanService::new(
-        Arc::new(SqliteLoanRepository::new(db.clone())),
-        book_repository.clone(),
-        Arc::new(SystemClock),
-    ));
+    let loans = Arc::new(LoanService::new(Arc::new(SqliteLoanRepository::new(
+        db.clone(),
+    ))));
     let reservations = Arc::new(ReservationService::new(
         Arc::new(SqliteReservationRepository::new(db.clone())),
         book_repository,

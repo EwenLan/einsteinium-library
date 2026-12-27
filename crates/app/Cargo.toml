@@ -12,6 +12,7 @@ chrono.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+rand_core.workspace = true
 sha2.workspace = true
 hex.workspace = true
 rust_xlsxwriter = "0.105.0"

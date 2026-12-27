@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@elib/api-client": "workspace:*",
+    "@elib/shared": "workspace:*",
     "antd": "6.7.2",
     "qrcode.react": "^4.2.0",
     "react": "19.3.1",

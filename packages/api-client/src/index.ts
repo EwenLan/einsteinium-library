@@ -5,6 +5,7 @@ export interface User {
   id: string;
   username: string;
   display_name: string;
+  user_code: string | null;
   tags: UserRole[];
   status: UserStatus;
   created_at: string;
@@ -58,6 +59,7 @@ export interface BookRecord {
 export interface LoanRecord {
   id: string;
   book_id: string;
+  item_id: string | null;
   borrower_name: string;
   borrowed_at: string;
   due_at: string;
@@ -454,6 +456,32 @@ export function returnLoan(loanId: string): Promise<LoanRecord> {
   return request<LoanRecord>(
     `/api/v1/loans/${encodeURIComponent(loanId)}/return`,
     { method: "POST", headers: { "Idempotency-Key": newIdempotencyKey() } },
+  );
+}
+
+export function borrowUncodedBook(input: {
+  isbn: string;
+  borrowerName: string;
+}): Promise<LoanRecord> {
+  return request<LoanRecord>(
+    "/api/v1/loans/uncoded",
+    jsonBody(
+      { isbn: input.isbn, borrower_name: input.borrowerName },
+      newIdempotencyKey(),
+    ),
+  );
+}
+
+export function returnUncodedBook(input: {
+  isbn: string;
+  borrowerName: string;
+}): Promise<LoanRecord> {
+  return request<LoanRecord>(
+    "/api/v1/loans/uncoded/return",
+    jsonBody(
+      { isbn: input.isbn, borrower_name: input.borrowerName },
+      newIdempotencyKey(),
+    ),
   );
 }
 

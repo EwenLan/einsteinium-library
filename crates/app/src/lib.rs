@@ -9,6 +9,7 @@ use thiserror::Error;
 
 pub mod auth;
 pub mod catalog;
+pub mod code;
 pub mod commands;
 pub mod export;
 pub mod loan;

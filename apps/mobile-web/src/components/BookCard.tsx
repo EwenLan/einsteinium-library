@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Input, Tag } from "antd-mobile";
+import { Button, Dialog, Input, Tag } from "antd-mobile";
 import type {
   BookListItem,
   BookLookup,
@@ -18,6 +18,7 @@ interface BookCardProps {
   onSave: () => void;
   onAdjustCopy: (delta: 1 | -1) => void;
   onBorrow: (borrowerName: string) => void;
+  onReturnUncoded: (borrowerName: string) => void;
   onReturn: (loanId: string) => void;
   onReserve: (holderName: string) => void;
   onRelease: (reservationId: string) => void;
@@ -53,15 +54,16 @@ export default function BookCard({
   onSave,
   onAdjustCopy,
   onBorrow,
+  onReturnUncoded,
   onReturn,
   onReserve,
   onRelease,
   onScanAgain,
 }: BookCardProps) {
   const [coverFailed, setCoverFailed] = useState(false);
-  const [actionMode, setActionMode] = useState<"borrow" | "reserve" | null>(
-    null,
-  );
+  const [actionMode, setActionMode] = useState<
+    "borrow" | "reserve" | "return_uncoded" | null
+  >(null);
   const [personName, setPersonName] = useState("");
   const [copyAction, setCopyAction] = useState<1 | -1 | null>(null);
 
@@ -85,14 +87,33 @@ export default function BookCard({
   const activeLoans = holding?.active_loans ?? [];
   const activeReservations = holding?.active_reservations ?? [];
 
-  function submitPerson() {
+  async function submitPerson() {
     const name = personName.trim();
-    if (!name) {
+    if (!name || !actionMode) {
       return;
     }
-    if (actionMode === "borrow") {
-      onBorrow(name);
-    } else if (actionMode === "reserve") {
+    const mode = actionMode;
+    if (mode === "borrow" || mode === "return_uncoded") {
+      const borrowing = mode === "borrow";
+      const confirmed = await Dialog.confirm({
+        title: borrowing
+          ? "确认借阅无馆藏编码图书"
+          : "确认归还无馆藏编码图书",
+        content: borrowing
+          ? "将借阅一册无馆藏编码的馆藏；同一读者不能同时持有同一题名的多本无编码书。"
+          : "将归还该读者名下这一题名的一册馆藏；有多册在借时只归还到期日最早的一册。",
+        confirmText: borrowing ? "借阅" : "归还",
+        cancelText: "取消",
+      });
+      if (!confirmed) {
+        return;
+      }
+      if (borrowing) {
+        onBorrow(name);
+      } else {
+        onReturnUncoded(name);
+      }
+    } else {
       onReserve(name);
     }
     setActionMode(null);
@@ -298,6 +319,16 @@ export default function BookCard({
             >
               保留
             </Button>
+            <Button
+              size="middle"
+              disabled={activeLoans.length === 0}
+              onClick={() => {
+                setActionMode("return_uncoded");
+                setPersonName("");
+              }}
+            >
+              归还无编码
+            </Button>
           </div>
 
           {actionMode && (
@@ -305,17 +336,17 @@ export default function BookCard({
               className="circ-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                submitPerson();
+                void submitPerson();
               }}
             >
               <Input
                 value={personName}
                 onChange={setPersonName}
                 placeholder={
-                  actionMode === "borrow" ? "借阅人姓名" : "保留人姓名"
+                  actionMode === "reserve" ? "保留人姓名" : "读者姓名"
                 }
                 aria-label={
-                  actionMode === "borrow" ? "借阅人姓名" : "保留人姓名"
+                  actionMode === "reserve" ? "保留人姓名" : "读者姓名"
                 }
               />
               <Button

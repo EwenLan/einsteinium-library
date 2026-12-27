@@ -57,7 +57,7 @@ impl UserRepository for SqliteUserRepository {
         let row = sqlx::query(
             r#"
             SELECT id, username, display_name, password_hash, role, status,
-                   created_at, last_login_at
+                   user_code, created_at, last_login_at
             FROM users
             WHERE username = ? COLLATE NOCASE
             "#,
@@ -77,7 +77,7 @@ impl UserRepository for SqliteUserRepository {
         let row = sqlx::query(
             r#"
             SELECT id, username, display_name, password_hash, role, status,
-                   created_at, last_login_at
+                   user_code, created_at, last_login_at
             FROM users
             WHERE id = ?
             "#,
@@ -97,7 +97,7 @@ impl UserRepository for SqliteUserRepository {
         let rows = sqlx::query(
             r#"
             SELECT id, username, display_name, password_hash, role, status,
-                   created_at, last_login_at
+                   user_code, created_at, last_login_at
             FROM users
             WHERE status = 'active'
             ORDER BY created_at DESC
@@ -134,8 +134,8 @@ impl UserRepository for SqliteUserRepository {
                         r#"
                         INSERT INTO users (
                             id, username, display_name, password_hash, role, status,
-                            created_at, updated_at, last_login_at
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            user_code, created_at, updated_at, last_login_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         "#,
                     )
                     .bind(&user.id)
@@ -144,6 +144,7 @@ impl UserRepository for SqliteUserRepository {
                     .bind(&password_hash)
                     .bind(primary)
                     .bind(user.status.as_str())
+                    .bind(&user.user_code)
                     .bind(&user.created_at)
                     .bind(&user.created_at)
                     .bind(&user.last_login_at)
@@ -362,6 +363,7 @@ fn row_to_stored_user(row: &SqliteRow, tags: Vec<Role>) -> Result<StoredUser, Au
             id: row.try_get("id").map_err(db_error)?,
             username: row.try_get("username").map_err(db_error)?,
             display_name: row.try_get("display_name").map_err(db_error)?,
+            user_code: row.try_get("user_code").map_err(db_error)?,
             tags,
             status,
             created_at: row.try_get("created_at").map_err(db_error)?,

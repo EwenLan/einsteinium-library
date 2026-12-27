@@ -9,6 +9,8 @@ use elib_jobs::{
 use serde_json::Value;
 
 pub const BORROW_KIND: &str = "borrow";
+pub const BORROW_UNCODED_KIND: &str = "borrow_uncoded";
+pub const RETURN_UNCODED_KIND: &str = "return_uncoded";
 pub const RETURN_KIND: &str = "return_loan";
 pub const RESERVE_KIND: &str = "reserve";
 pub const RELEASE_KIND: &str = "release";
@@ -25,7 +27,9 @@ const TERMINAL: &[&str] = &["succeeded"];
 #[derive(Clone, Copy)]
 enum Operation {
     Borrow,
+    BorrowUncoded,
     Return,
+    ReturnUncoded,
     Reserve,
     Release,
 }
@@ -64,6 +68,34 @@ impl ImmediateAgent {
                     .borrow(
                         &field(payload, "owner")?,
                         &field(payload, "book_id")?,
+                        &field(payload, "borrower_name")?,
+                        &key,
+                        &hash,
+                    )
+                    .await
+                    .map_err(command_error)?;
+                to_value(&result.value)
+            }
+            Operation::BorrowUncoded => {
+                let result = self
+                    .commands
+                    .borrow_uncoded(
+                        &field(payload, "owner")?,
+                        &field(payload, "isbn13")?,
+                        &field(payload, "borrower_name")?,
+                        &key,
+                        &hash,
+                    )
+                    .await
+                    .map_err(command_error)?;
+                to_value(&result.value)
+            }
+            Operation::ReturnUncoded => {
+                let result = self
+                    .commands
+                    .return_uncoded(
+                        &field(payload, "owner")?,
+                        &field(payload, "isbn13")?,
                         &field(payload, "borrower_name")?,
                         &key,
                         &hash,
@@ -147,8 +179,18 @@ pub fn build_immediate_agents(commands: Arc<dyn ImmediateCommands>) -> Vec<Arc<d
         )),
         Arc::new(ImmediateAgent::new(
             commands.clone(),
+            BORROW_UNCODED_KIND,
+            Operation::BorrowUncoded,
+        )),
+        Arc::new(ImmediateAgent::new(
+            commands.clone(),
             RETURN_KIND,
             Operation::Return,
+        )),
+        Arc::new(ImmediateAgent::new(
+            commands.clone(),
+            RETURN_UNCODED_KIND,
+            Operation::ReturnUncoded,
         )),
         Arc::new(ImmediateAgent::new(
             commands.clone(),
@@ -187,6 +229,9 @@ fn command_error(error: CommandError) -> AgentError {
         CommandError::BookWithdrawn => "BOOK_WITHDRAWN",
         CommandError::NotActive => "COMMAND_NOT_ACTIVE",
         CommandError::InvalidBorrower | CommandError::InvalidHolder => "INVALID_NAME",
+        CommandError::UncodedAlreadyBorrowed => "UNCODED_ALREADY_BORROWED",
+        CommandError::NoUncodedCopy => "NO_UNCODED_COPY",
+        CommandError::UncodedLoanNotFound => "UNCODED_LOAN_NOT_FOUND",
         CommandError::IdempotencyConflict => "IDEMPOTENCY_CONFLICT",
         CommandError::IdempotencyInProgress => "IDEMPOTENCY_IN_PROGRESS",
         CommandError::Database(_) => "COMMAND_FAILED",

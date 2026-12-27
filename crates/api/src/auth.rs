@@ -430,6 +430,7 @@ pub(crate) fn service_context(state: &ApiState, headers: &HeaderMap) -> Option<A
             id: "service:mcp".to_string(),
             username: "mcp".to_string(),
             display_name: "MCP Service".to_string(),
+            user_code: None,
             tags: vec![Role::Librarian],
             status: UserStatus::Active,
             created_at: String::new(),

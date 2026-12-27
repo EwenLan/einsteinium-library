@@ -21,6 +21,24 @@ pub trait ImmediateCommands: Send + Sync {
         request_hash: &str,
     ) -> Result<CommandOutcome<Loan>, CommandError>;
 
+    async fn borrow_uncoded(
+        &self,
+        operator_id: &str,
+        isbn13: &str,
+        borrower_name: &str,
+        idempotency_key: &str,
+        request_hash: &str,
+    ) -> Result<CommandOutcome<Loan>, CommandError>;
+
+    async fn return_uncoded(
+        &self,
+        operator_id: &str,
+        isbn13: &str,
+        borrower_name: &str,
+        idempotency_key: &str,
+        request_hash: &str,
+    ) -> Result<CommandOutcome<Loan>, CommandError>;
+
     async fn return_loan(
         &self,
         operator_id: &str,
@@ -63,6 +81,12 @@ pub enum CommandError {
     NotActive,
     #[error("借阅人姓名不能为空，且不超过 64 个字符")]
     InvalidBorrower,
+    #[error("同一读者已借阅该题名的无编码馆藏")]
+    UncodedAlreadyBorrowed,
+    #[error("该题名没有可借的无编码馆藏")]
+    NoUncodedCopy,
+    #[error("该读者没有该书目的在借无编码馆藏")]
+    UncodedLoanNotFound,
     #[error("保留人姓名不能为空，且不超过 64 个字符")]
     InvalidHolder,
     #[error("同一 Idempotency-Key 的请求体不一致")]

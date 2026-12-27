@@ -2,6 +2,7 @@
 
 pub mod book;
 pub mod catalog;
+pub mod code;
 pub mod error;
 pub mod isbn;
 pub mod loan;

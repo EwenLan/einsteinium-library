@@ -17,6 +17,7 @@ pub struct UserResponse {
     pub id: String,
     pub username: String,
     pub display_name: String,
+    pub user_code: Option<String>,
     pub tags: Vec<String>,
     pub status: String,
     pub created_at: String,
@@ -29,6 +30,7 @@ impl From<User> for UserResponse {
             id: user.id,
             username: user.username,
             display_name: user.display_name,
+            user_code: user.user_code,
             tags: user
                 .tags
                 .iter()

@@ -4,7 +4,7 @@ import {
   ApiError,
   ROLE_LABELS,
   addBookCopy,
-  borrowBook,
+  borrowUncodedBook,
   canAcquire as roleCanAcquire,
   canManageLoans as roleCanManageLoans,
   canQuery as roleCanQuery,
@@ -17,6 +17,7 @@ import {
   removeBookCopy,
   reserveBook,
   returnLoan,
+  returnUncodedBook,
   type BookListItem,
   type BookLookup,
   type CreateBookResponse,
@@ -271,8 +272,8 @@ export default function App() {
     }
     setActionLoading(true);
     try {
-      await borrowBook({
-        bookId: holding.id,
+      await borrowUncodedBook({
+        isbn: holding.isbn13,
         borrowerName,
       });
       notify(`《${holding.title}》已借给 ${borrowerName}`, "success");
@@ -283,6 +284,30 @@ export default function App() {
         notify("会话已过期，请重新登录", "error");
       } else {
         notify(describeError(borrowError), "error");
+      }
+    } finally {
+      setActionLoading(false);
+    }
+  }
+
+  async function handleReturnUncoded(borrowerName: string) {
+    if (!holding || actionLoading) {
+      return;
+    }
+    setActionLoading(true);
+    try {
+      await returnUncodedBook({
+        isbn: holding.isbn13,
+        borrowerName,
+      });
+      notify(`《${holding.title}》已归还一册无编码馆藏`, "success");
+      await refreshHolding(holding.isbn13);
+    } catch (returnError) {
+      if (returnError instanceof ApiError && returnError.status === 401) {
+        setUser(null);
+        notify("会话已过期，请重新登录", "error");
+      } else {
+        notify(describeError(returnError), "error");
       }
     } finally {
       setActionLoading(false);
@@ -527,6 +552,9 @@ export default function App() {
           }}
           onBorrow={(name) => {
             void handleBorrow(name);
+          }}
+          onReturnUncoded={(name) => {
+            void handleReturnUncoded(name);
           }}
           onReturn={(loanId) => {
             void handleReturn(loanId);

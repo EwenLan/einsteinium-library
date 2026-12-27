@@ -6,6 +6,7 @@
 mod actor;
 mod book_repo;
 mod immediate_commands;
+mod immediate_support;
 mod loan_repo;
 mod reservation_repo;
 mod session_repo;
@@ -202,3 +203,5 @@ impl elib_jobs::Readiness for Database {
 
 #[cfg(test)]
 mod immediate_commands_tests;
+#[cfg(test)]
+mod item_tests;

@@ -74,7 +74,10 @@ fn immediate_code_error(code: &str, message: &str) -> ApiError {
         "BOOK_NOT_FOUND" | "LOAN_NOT_FOUND" | "RESERVATION_NOT_FOUND" => {
             (StatusCode::NOT_FOUND, "记录不存在")
         }
-        "BOOK_NOT_AVAILABLE" => (StatusCode::CONFLICT, "暂无可操作馆藏"),
+        "BOOK_NOT_AVAILABLE" | "NO_UNCODED_COPY" | "UNCODED_ALREADY_BORROWED" => {
+            (StatusCode::CONFLICT, "暂无可操作馆藏")
+        }
+        "UNCODED_LOAN_NOT_FOUND" => (StatusCode::NOT_FOUND, "没有可归还的无编码借阅"),
         "BOOK_WITHDRAWN" => (StatusCode::CONFLICT, "图书已下架"),
         "COMMAND_NOT_ACTIVE" => (StatusCode::CONFLICT, "记录已结束"),
         "IDEMPOTENCY_CONFLICT" => (StatusCode::CONFLICT, "幂等键冲突"),

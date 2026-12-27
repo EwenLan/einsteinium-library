@@ -2,10 +2,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Duration, Utc};
+use elib_domain::code::CodeKind;
 use elib_domain::{Role, User, UserStatus};
 use uuid::Uuid;
 
 use crate::Clock;
+use crate::code::generate_code;
 
 const SESSION_HOURS: i64 = 12;
 const MAX_LOGIN_FAILURES: u32 = 5;
@@ -179,6 +181,7 @@ impl AuthService {
             id: Uuid::now_v7().to_string(),
             username,
             display_name,
+            user_code: generate_code(CodeKind::User),
             tags: vec![Role::Admin],
             status: UserStatus::Active,
             created_at: now.to_rfc3339(),
@@ -255,6 +258,7 @@ impl AuthService {
             id: Uuid::now_v7().to_string(),
             username,
             display_name,
+            user_code: generate_code(CodeKind::User),
             tags,
             status: UserStatus::Active,
             created_at: now.to_rfc3339(),

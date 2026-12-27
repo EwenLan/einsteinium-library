@@ -88,6 +88,8 @@ pub fn router(state: Arc<ApiState>) -> Router {
         )
         .route("/api/v1/tags", get(books::list_tags))
         .route("/api/v1/loans", get(loans::list_loans).post(loans::borrow))
+        .route("/api/v1/loans/uncoded", post(loans::borrow_uncoded))
+        .route("/api/v1/loans/uncoded/return", post(loans::return_uncoded))
         .route("/api/v1/loans/{id}/return", post(loans::return_loan))
         .route(
             "/api/v1/reservations",

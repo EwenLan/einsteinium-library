@@ -20,6 +20,7 @@ impl LoanStatus {
 pub struct Loan {
     pub id: String,
     pub book_id: String,
+    pub item_id: Option<String>,
     pub borrower_name: String,
     pub borrowed_at: String,
     pub due_at: String,

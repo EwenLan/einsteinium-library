@@ -429,6 +429,12 @@ mod tests {
 
         let created = auth.bootstrap_admin().await.expect("空库应创建初始管理员");
         assert!(created.is_some(), "空库首次启动必须创建管理员");
+        let admin = created.expect("admin");
+        let code = admin.user_code.as_deref().expect("管理员应有用户编码");
+        assert!(elib_domain::code::is_valid_code(
+            elib_domain::code::CodeKind::User,
+            code
+        ));
 
         let again = auth.bootstrap_admin().await.expect("重复调用不应报错");
         assert!(again.is_none(), "已有账号时不得重复创建");

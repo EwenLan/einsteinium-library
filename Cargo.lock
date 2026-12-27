@@ -745,6 +745,7 @@ dependencies = [
  "chrono",
  "elib-domain",
  "hex",
+ "rand_core 0.6.4",
  "rust_xlsxwriter",
  "sha2 0.10.9",
  "thiserror",

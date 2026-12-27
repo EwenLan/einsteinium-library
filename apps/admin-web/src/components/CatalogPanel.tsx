@@ -18,7 +18,7 @@ import {
 import {
   ApiError,
   addBookCopy,
-  borrowBook,
+  borrowUncodedBook,
   canEditBooks as tagsCanEditBooks,
   canExport as tagsCanExport,
   canManageLoans as tagsCanManageLoans,
@@ -40,6 +40,7 @@ import {
   type JobUpdate,
   type UserRole,
 } from "@elib/api-client";
+import UncodedCirculationCard from "./UncodedCirculationCard";
 
 const { Title, Paragraph, Text } = Typography;
 
@@ -435,22 +436,31 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
     if (!borrowTarget) {
       return;
     }
-    setBorrowing(true);
-    setError(null);
-    try {
-      await borrowBook({
-        bookId: borrowTarget.id,
-        borrowerName: values.borrower_name,
-      });
-      setNotice(`《${borrowTarget.title}》已借给 ${values.borrower_name}`);
-      setBorrowTarget(null);
-      borrowForm.resetFields();
-      await load(query, false);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : "借出失败");
-    } finally {
-      setBorrowing(false);
-    }
+    const target = borrowTarget;
+    Modal.confirm({
+      title: `确认借阅无编码图书《${target.title}》？`,
+      content: `将借给 ${values.borrower_name} 一册无馆藏编码的馆藏，借期 30 天；同一读者不能同时持有同一题名的多本无编码书。`,
+      okText: "确认借阅",
+      cancelText: "取消",
+      onOk: async () => {
+        setBorrowing(true);
+        setError(null);
+        try {
+          await borrowUncodedBook({
+            isbn: target.isbn13,
+            borrowerName: values.borrower_name,
+          });
+          setNotice(`《${target.title}》已借给 ${values.borrower_name}`);
+          setBorrowTarget(null);
+          borrowForm.resetFields();
+          await load(query, false);
+        } catch (reason) {
+          setError(reason instanceof ApiError ? reason.message : "借出失败");
+        } finally {
+          setBorrowing(false);
+        }
+      },
+    });
   }
 
   async function handleReserve(values: ReserveValues) {
@@ -785,6 +795,10 @@ export default function CatalogPanel({ tags }: CatalogPanelProps) {
             </form>
           </div>
         </Card>
+      )}
+
+      {canCirculate && (
+        <UncodedCirculationCard onChanged={() => void load(query, false)} />
       )}
 
       {live && (

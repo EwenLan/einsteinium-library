@@ -114,6 +114,8 @@ pub struct User {
     pub id: String,
     pub username: String,
     pub display_name: String,
+    /// PT-XXXXXXXX-CC；系统服务身份可为空。
+    pub user_code: Option<String>,
     /// 权限标签并集；一个账号可有多个。
     pub tags: Vec<Role>,
     pub status: UserStatus,

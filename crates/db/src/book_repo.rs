@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use elib_app::{BookRepository, RepositoryError};
 use elib_domain::{Book, BookStatus};
-use sqlx::{Row, SqlitePool, sqlite::SqliteRow};
+use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
+use uuid::Uuid;
 
 use crate::Database;
 
@@ -142,7 +143,10 @@ impl BookRepository for SqliteBookRepository {
                     .execute(&mut *tx)
                     .await;
                     match result {
-                        Ok(_) => Ok(()),
+                        Ok(_) => {
+                            insert_item(tx, &book.id, &book.created_at).await?;
+                            Ok(())
+                        }
                         Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
                             Err(RepositoryError::Conflict)
                         }
@@ -297,6 +301,7 @@ impl BookRepository for SqliteBookRepository {
                     if result.rows_affected() == 0 {
                         return Err(RepositoryError::NotFound);
                     }
+                    insert_item(tx, &id, &updated_at).await?;
                     let row = sqlx::query(
                         r#"
                         SELECT id, isbn13, title, subtitle, authors_json, publisher, published_year,
@@ -328,6 +333,21 @@ impl BookRepository for SqliteBookRepository {
         self.db
             .write_transaction::<bool, RepositoryError, _>(move |tx| {
                 Box::pin(async move {
+                    let item_id: Option<String> = sqlx::query_scalar(
+                        r#"
+                        SELECT id FROM items
+                        WHERE book_id = ? AND status = 'available'
+                        ORDER BY created_at ASC, id ASC
+                        LIMIT 1
+                        "#,
+                    )
+                    .bind(&id)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    let Some(item_id) = item_id else {
+                        return Ok(false);
+                    };
                     let result = sqlx::query(
                         r#"
                         UPDATE books
@@ -345,7 +365,18 @@ impl BookRepository for SqliteBookRepository {
                     .execute(&mut *tx)
                     .await
                     .map_err(|error| RepositoryError::Database(error.to_string()))?;
-                    Ok(result.rows_affected() == 1)
+                    if result.rows_affected() == 0 {
+                        return Ok(false);
+                    }
+                    sqlx::query(
+                        "UPDATE items SET status = 'withdrawn', updated_at = ? WHERE id = ?",
+                    )
+                    .bind(&updated_at)
+                    .bind(&item_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    Ok(true)
                 })
             })
             .await
@@ -375,11 +406,41 @@ impl BookRepository for SqliteBookRepository {
                     .execute(&mut *tx)
                     .await
                     .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    if result.rows_affected() == 1 {
+                        sqlx::query(
+                            "UPDATE items SET status = 'withdrawn', updated_at = ? \
+                             WHERE book_id = ? AND status = 'available'",
+                        )
+                        .bind(&updated_at)
+                        .bind(&id)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|error| RepositoryError::Database(error.to_string()))?;
+                    }
                     Ok(result.rows_affected() == 1)
                 })
             })
             .await
     }
+}
+
+async fn insert_item(
+    tx: &mut SqliteConnection,
+    book_id: &str,
+    timestamp: &str,
+) -> Result<(), RepositoryError> {
+    sqlx::query(
+        "INSERT INTO items (id, book_id, item_code, status, created_at, updated_at) \
+         VALUES (?, ?, NULL, 'available', ?, ?)",
+    )
+    .bind(Uuid::now_v7().to_string())
+    .bind(book_id)
+    .bind(timestamp)
+    .bind(timestamp)
+    .execute(&mut *tx)
+    .await
+    .map_err(|error| RepositoryError::Database(error.to_string()))?;
+    Ok(())
 }
 
 fn search_pattern(query: &str) -> String {

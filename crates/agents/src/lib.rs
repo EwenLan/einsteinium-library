@@ -12,7 +12,10 @@ use elib_jobs::Agent;
 use elib_runtime::BlockingPool;
 
 pub use export::{EXPORT_KIND, ExportAgent};
-pub use immediate::{BORROW_KIND, RELEASE_KIND, RESERVE_KIND, RETURN_KIND, build_immediate_agents};
+pub use immediate::{
+    BORROW_KIND, BORROW_UNCODED_KIND, RELEASE_KIND, RESERVE_KIND, RETURN_KIND, RETURN_UNCODED_KIND,
+    build_immediate_agents,
+};
 
 /// 组合根：所有业务 Agent 在此显式注册。
 pub fn build_agents(

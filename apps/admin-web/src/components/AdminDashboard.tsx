@@ -180,6 +180,12 @@ export default function AdminDashboard({ currentUser }: AdminDashboardProps) {
       dataIndex: "display_name",
     },
     {
+      title: "用户编码",
+      dataIndex: "user_code",
+      render: (value: string | null) =>
+        value ? <Text code>{value}</Text> : <Text type="secondary">—</Text>,
+    },
+    {
       title: "权限标签",
       dataIndex: "tags",
       render: (value: UserRole[]) => (
